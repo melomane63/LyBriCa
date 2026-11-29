@@ -141,7 +141,8 @@ window.addEventListener("message", event => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && window.parent !== window) window.parent.postMessage({type:"lybrica-close"}, "*");
 });
-
+// Window closed: tell the server so the display goes back to the volume screen
+window.addEventListener("pagehide", () => navigator.sendBeacon("/api/close"));
 const TONE_URL="/api/tone", PRESETS_URL="/api/tone-presets", LOUDNESS_URL="/api/loudness";
 const MAX_DB=6, STEP_DB=.25, SEND_EVERY_MS=100;
 const SYNC_EVERY_MS=1500;   // how often the page re-reads the server (remote control changes)

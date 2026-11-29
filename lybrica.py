@@ -1,4 +1,4 @@
-# Lybrica V2.4 (Web-ui)
+# Lybrica V2.5
 # Copyright (c) 2026 Domenico GUERRA
 #
 # Portions of this file (circular Tone control logic) are adapted from Beocreate 2:
@@ -65,17 +65,18 @@ except Exception:
 ENABLE_LMS_SYNC       = True   # LMS <-> CamillaDSP volume bridge (asyncio task).
                                # Only the bridge: the LMS CLI is used anyway by the LMS keys
                                # (play / pause / seek) and by the auto switch monitor.
-ENABLE_AUTO_POWEROFF  = True   # Power relay: off after silence, on with sound,
-                               # halt after HALT_DELAY, relay toggle on POWER long press
+ENABLE_WEB            = True   # Web interface (tone circle): HTTP server running inside
+                               # Lybrica's asyncio loop, port WEB_PORT.
+                               # Tone changes go through the same path as the arrow keys.
 ENABLE_REMOTE         = True   # Remote control (all keys: volume, mute, LMS, BACK,
                                # HOMEPAGE, POWER). If False, no key works at all.
 ENABLE_DISPLAY        = True   # TM1637 display + ambient light sensor
-                               # (the tone / loudness keys need it)
-ENABLE_CLOCK          = True   # When the display would normally go blank (silence,
-                               # relay off, no key press), show the time (HHh MM)
+                               # (the tone / loudness keys need it).
+                               # When the display would normally go blank (silence,
+                               # relay off, no key press), it shows the time (HHh MM)
                                # instead. Any key press returns to the volume screen.
-                               # Needs ENABLE_DISPLAY. The system time zone must be
-                               # set (on piCorePlayer: pCP web interface).
+                               # The system time zone must be set (on piCorePlayer:
+                               # pCP web interface).
 ENABLE_AUTO_SWITCH    = True   # Automatic switching between the streamer (group A) and an
                                # external input (group B): any ALSA capture input, not only TOSLINK.
                                # True : automatism ON  -> BACK cycles within the active
@@ -90,14 +91,12 @@ ENABLE_AUTO_SWITCH    = True   # Automatic switching between the streamer (group
                                # The automatism itself only knows groups A and B.
                                # If either has no config file, the automatism cannot run:
                                # the keys then behave as with False.
+ENABLE_AUTO_POWEROFF  = True   # Power relay: off after silence, on with sound,
+                               # halt after HALT_DELAY, relay toggle on POWER long press
 ENABLE_EXT_RELAY      = True   # Relay on EXT_RELAY_GPIO: active (input pulled to ground) as long
                                # as a "_B-*" config is active, inactive (high impedance)
                                # otherwise. Independent of the POWER relay.
                                # Typical use: a relay that follows the external input (group B).
-ENABLE_WEB            = True   # Web interface (tone circle): HTTP server running inside
-                               # Lybrica's asyncio loop, port WEB_PORT.
-                               # Tone changes go through the same path as the arrow keys.
-
 
 # At least one feature must be enabled, otherwise the script has nothing to do
 if not (ENABLE_DISPLAY or ENABLE_REMOTE or ENABLE_AUTO_POWEROFF
@@ -145,18 +144,6 @@ PCP_DIR = "/mnt/mmcblk0p2/tce"
 # ---------------------- CamillaDSP ----------------------
 CAMILLA_ADDR = ("127.0.0.1", 1234)  # CamillaDSP on this Pi (must stay local: loopback audio)
 
-# One shared reader (cdsp_poller) publishes into `vol_state`. The volume watcher
-# (display / resync) and the LMS bridge subscribe to it; the auto switch monitor
-# reads vol_state.config_path by polling.
-#
-# Adaptive polling: fast while the user interacts, slow otherwise.
-POLL_INTERVAL_S = 0.25      # One read cycle of CamillaDSP (volume + mute), interaction in progress
-POLL_IDLE_S = 1.0           # One read cycle when nobody touched the remote recently
-POLL_FAST_WINDOW_S = 10     # Seconds of fast polling after a key press
-PATH_EVERY = 2              # The config file path is read every N cycles
-CDSP_RECONNECT_DELAY_S = 2.0    # Seconds to wait before trying to reconnect to CamillaDSP after an error
-RAW_DEBUG = False           # Log every time the active config text changed (should be silent at rest)
-
 
 # ---------------------- Logitech Media Server ----------------------
 # LMS CLI, same Pi, port 9090 (not the web UI 9000, not SLIM 3483).
@@ -168,19 +155,6 @@ LMS_ADDR = ("127.0.0.1", 9090)
 # Set manually if auto-detect picks the wrong interface or LMS uses a
 # different MAC. Format: raw lowercase MAC.
 LMS_PLAYER_MANUAL = ""
-
-LMS_SYNC_DEBUG = False           # Log every volume/mute change and the raw LMS notifications
-
-
-# ---------------------- LMS volume-sync bridge ----------------------
-LMS_RESTORE_WINDOW_S = 0.5   # after an unmute, LMS may briefly announce a wrong volume
-                             # the bridge corrects it during this window
-LMS_CONNECT_TIMEOUT_S = 5    # TCP connect timeout to the LMS CLI
-LMS_RETRY_S = 5              # delay before the bridge restarts after an error
-
-
-# ---------------------- Bluetooth pause ----------------------
-BT_CMD_TIMEOUT_S = 4.0      # bluetoothctl can be slow the first time (D-Bus startup)
 
 
 # ---------------------- Web interface ----------------------
@@ -239,36 +213,17 @@ SIGNAL_ON_DB = -60.0    # above which audio is considered present on a probed in
                         # (external input in group A, loopback in group B), dBFS RMS.
                         # Keep it ABOVE SILENCE_RMS_DB, otherwise a signal could be detected
                         # and then count as silence.
-PROBE_DEBUG = False     # Log every input probe measurement, to calibrate SIGNAL_ON_DB
-
-# Probe parameters. Asked for through plughw, which converts if the device
-# is in something else: the probe always reads S16_LE.
-PROBE_DEVICE_LOOPBACK = "plughw:Loopback,1,0"
-PROBE_RATE     = 48000
-PROBE_CHANNELS = 2
-PROBE_WINDOW_S = 0.5    # Length of one probe measurement
-PROBE_POLL_S   = 0.04   # Sleep between two ALSA reads inside a probe (period is ~85 ms)
-AUTO_SWITCH_LOOP_S = 2  # Base cycle period of the auto switch monitor
+                        # To calibrate it, set PROBE_DEBUG = True in the
+                        # INTERNAL section: every probe measurement is logged.
 
 
 # ---------------------- Display ----------------------
 
 CLK, DIO = 23, 24           # TM1637 display pins
 
-SCREEN_RETURN_DELAY = 30    # Seconds without key press before returning to the volume screen
+SCREEN_RETURN_DELAY = 15    # Seconds without key press before the tone / loudness screen returns to the volume screen
 WAKE_DISPLAY_DELAY = 30     # Seconds the display stays on after a key press that woke it while the relay is
                             # already off. Independent of POWER_OFF_DELAY.
-SCROLL_FRAME_DELAY = 0.35   # Seconds per step of a scrolling message
-SCROLL_END_PAUSE = 0.6      # Seconds the last frame of a scrolling message stays visible
-VOLUME_PEEK_S = 0.5         # Seconds the volume level stays shown after a volume key is released while muted
-
-# Ambient light sensor (ADC) -> display brightness
-SERIAL_PORT = "/dev/serial0"
-BAUD_RATE = 115200
-ADC_LEVELS = [80, 1000, 2500, 3500]
-BRIGHTNESS_LEVELS = [0, 1, 2, 3, 7]
-HYSTERESIS_RATIO = 0.03     # 3 % hysteresis between two brightness levels
-ADC_READ_INTERVAL_S = 1.0   # Ambient light sensor read period
 
 
 # ---------------------- Remote control ----------------------
@@ -287,21 +242,16 @@ KEY_BINDINGS = {
     'PLAYPAUSE':     'KEY_PLAYPAUSE',    # Pause (short) / stop (long) - LMS
     'PREVIOUSSONG':  'KEY_PREVIOUSSONG', # Previous (short) / rewind (long) - LMS
     'NEXTSONG':      'KEY_NEXTSONG',     # Next (short) / fast-forward (long) - LMS
-    'UP':            'KEY_UP',           # Tone: BT Bass +1 / TL B- T+ (step depends on gains)
-                                         # tone_select: toggle BT / TL. loudness: +
-    'DOWN':          'KEY_DOWN',         # Tone: BT Bass -1 / TL B+ T- (step depends on gains)
-                                         # tone_select: toggle def / beo. loudness: -
-    'LEFT':          'KEY_LEFT',         # Tone: BT Treble -1 / TL B- T- (step depends on gains)
-                                         # tone_select: exit
-    'RIGHT':         'KEY_RIGHT',        # Tone: BT Treble +1 / TL B+ T+ (step depends on gains)
-                                         # tone_select: exit
+    'UP':            'KEY_UP',           # Tone: Bass +0.5 dB. Loudness screen: +
+    'DOWN':          'KEY_DOWN',         # Tone: Bass -0.5 dB. Loudness screen: -
+    'LEFT':          'KEY_LEFT',         # Tone: Treble -0.5 dB
+    'RIGHT':         'KEY_RIGHT',        # Tone: Treble +0.5 dB
     'POWER':         'KEY_POWER',        # Long: toggle relay (needs ENABLE_AUTO_POWEROFF)
                                          # Very long: shutdown (always)
-    'ENTER':         'KEY_ENTER',        # Short: tone reset/restore; on the loudness screen:
+    'ENTER':         'KEY_ENTER',        # Short: volume screen -> tone screen (like the arrows);
+                                         # tone screen: reset/restore; loudness screen:
                                          # loudness enable / disable.
-                                         # Long: volume->Loudness,
-                                         # tone->tone_select, loudness->volume,
-                                         # tone_select->volume.
+                                         # Long: volume or tone -> Loudness, loudness -> volume.
     'BACK':          'KEY_BACK',         # Cycle within the active group, whatever the auto switch mode
     'HOMEPAGE':      'KEY_HOMEPAGE',     # AUTO SWITCH ON : long = automatism on/off
                                          #                  short, auto ON : nothing
@@ -309,129 +259,38 @@ KEY_BINDINGS = {
                                          # AUTO SWITCH OFF: cycle groups
 }
 
-# Hold durations, in key-repeat events. The remote repeats every 40 ms, but
-# the first repeat only comes after the remote's own initial delay, so the
-# times in the comments below are approximate (repeat events x 40 ms).
-HOLD_TOGGLE_POWER = 10      # POWER: toggle the relay ~ 0.4 s of repeats
-HOLD_SHUTDOWN = 200         # POWER: shut the Raspberry Pi down ~ 8 s
-HOLD_STOP = 10              # PLAY/PAUSE: stop
-HOLD_SEEK = 10              # NEXT/PREVIOUS: seeking starts
-HOLD_SHOW_LOUDNESS = 15     # ENTER long threshold
-SEEK_STEP_FORWARD_S = 30    # Seconds jumped at each seek (NEXTSONG)
-SEEK_STEP_BACKWARD_S = 10   # Seconds jumped at each seek (PREVIOUSSONG)
-SEEK_INTERVAL_S = 0.8       # Seconds between two seeks while the key is held
-ARROW_REPEAT_EVERY = 5      # Arrow keys: one action every: value * 40 ms
-
-HOLD_TOGGLE_AUTO_S = 1.0    # HOMEPAGE long press to enable/disable the automatic source switching
-
-# VOLUME+ / VOLUME- held: apply a volume step only on every Nth repeat.
-# 1 = every repeat (fastest), 2 = every other repeat, etc. The remote
-# repeats every 40 ms, so the real time to go from 0 to 100 is roughly
-# N * 4 seconds.
-VOLUME_SLOWDOWN = {
-    KEY_BINDINGS['VOLUMEUP']:   2,
-    KEY_BINDINGS['VOLUMEDOWN']: 1,
-}
-VOLUME_KEYS = (KEY_BINDINGS['VOLUMEDOWN'], KEY_BINDINGS['VOLUMEUP'])
-ARROW_KEYS = (KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN'],
-              KEY_BINDINGS['RIGHT'], KEY_BINDINGS['LEFT'])
-
-
-# ---------------------- Tone and loudness ----------------------
-# SAVE_MODE decides how the tone (bass, treble) and the loudness
-# are shared between configs when you switch config:
-#
-#   all_config       : each config keeps its own tone + loudness.
-#   all_group        : all configs of the same group (any "_X-") share the same
-#                      tone + loudness. Changing config within the same group copies
-#                      the current values to the new config.
-#   half             : tone per config, loudness per group. Changing config within
-#                      the same group keeps the tone of the new config but copies the
-#                      current loudness to the new config.
-#   same_everywhere  : all configs share the same tone + loudness, regardless of the
-#                      group. Changing config copies the current values to the new config.
-#
-# The copy is written into settings["configs"][new_config_key] before the config is
-# applied, so apply_saved_values uses the copied values (if CamillaDSP rejects the
-# new config, the previous entry is restored). The values survive restarts:
-# they are saved per config in settings.json at every config switch and at script exit.
-SAVE_MODE = "all_group"
-
-if SAVE_MODE not in ("all_config", "all_group", "half", "same_everywhere"):
-    raise ValueError(f"Unknown SAVE_MODE {SAVE_MODE!r}")
-
-LOUDNESS_MIN, LOUDNESS_MAX = -50, -10   # dB
-LOUDNESS_STEP = 5           # dB per key press
-
 
 # ---------------------- Tone DSP profile ----------------------
-# The user enters Bass and Treble directly with the arrow keys. The DSP
-# parameters (frequencies, Q per filter, compensation) are derived from
-# those two gains by blending between two anchors:
+# The user enters Bass and Treble directly (arrow keys or web circle). The DSP
+# parameters (frequencies, Q per filter, compensation) are derived from those
+# two gains by blending between two anchors:
 #
-#   Tilt anchor (t=0): on the N/S axis (bass = -treble), the two filters
-#     form a perfect see-saw with equal Q=0.35 and a geometric pivot at
-#     620 Hz. Used when the two gains are opposite.
+#   Tilt anchor (t=0): on the N/S axis (bass = -treble), the two filters form
+#     a see-saw with Q = TILT_Q and a geometric pivot at 620 Hz.
+#   Tone anchor (t=1): 45° or more away from N/S (diagonals, E/W), classical
+#     shelves with the frequencies and Q of the selected profile.
 #
-#   Tone anchor (t=1): on the diagonals and beyond (one gain dominates
-#     the other), the filters become classical Baxandall shelves with
-#     fixed Q. The exact frequencies and Q come from the active preset
-#     in TONE_PRESETS below.
+# t is the angular distance to N/S, normalised. Frequencies and Q are
+# interpolated logarithmically between the two anchors.
 #
-# The blending factor t is the angular distance to N/S, normalised:
-#   t = 0 on N/S (bass = -treble)
-#   t = 1 from 45° away from N/S (diagonals, E/W)
-# Frequencies and Q are interpolated logarithmically between anchors.
-#
-# This morphing applies in both key modes (BT and TL): the DSP only depends
-# on the two gains, never on the keys mode.
+# TONE_PROFILE selects the profile. It can only be changed here, in the script
+# (restart Lybrica afterwards).
+#   "def" : 110 Hz / 3500 Hz, Q 0.7 / 0.7  (only Q morphs along the path)
+#   "alt" :  85 Hz / 6500 Hz, Q 0.9 / 0.7  (frequencies and Q both morph)
+
+TONE_PROFILE = "alt"
 
 TILT_BASS_FREQ   = 110.0
 TILT_TREBLE_FREQ = 3500.0
-TILT_NS_Q        = 0.35     # Q on both filters at t=0
+TILT_Q           = 0.35     # Q on both filters at t=0
 
-# Tone anchor presets, selectable at runtime from the tone preset select
-# screen (long ENTER press from the tone screen, then DOWN to toggle def / beo;
-# UP toggles the BT / TL keys mode on the same screen).
-#
-#   Preset 0 ("def"): Baxandall-like shelves (85 Hz / 6500 Hz, Q 0.9 / 0.7).
-#                     Frequencies and Q both morph along the path.
-#   Preset 1 ("beo"): frequencies equal to the tilt anchor (110 Hz / 3500 Hz).
-#                     Only Q morphs along the path (0.35 -> 0.7 on both filters).
-TONE_PRESETS = [
-    {   # preset 0
-        "bass_freq":   85.0,
-        "treble_freq": 6500.0,
-        "bass_q":      0.9,
-        "treble_q":    0.7,
-    },
-    {   # preset 1
-        "bass_freq":   110.0,
-        "treble_freq": 3500.0,
-        "bass_q":      0.7,
-        "treble_q":    0.7,
-    },
-]
+TONE_PROFILES = {
+    "def": {"bass_freq": 110.0, "treble_freq": 3500.0, "bass_q": 0.7, "treble_q": 0.7},
+    "alt": {"bass_freq":  85.0, "treble_freq": 6500.0, "bass_q": 0.9, "treble_q": 0.7},
+}
 
-# Runtime: which preset is active. Changed from the tone preset select
-# screen (DOWN key), persisted in settings.json so that a restart resumes on
-# the last preset used. Default 1 ("Beo")  at first launch.
-tone_preset_idx = 1
-
-# How the arrow keys act on the tone screen, selectable at runtime from the
-# same screen (UP key), persisted in settings.json. Default 1 ("TL") at first launch.
-#
-#   0 "BT" (Baxandall): UP / DOWN = Bass +1 / -1, RIGHT / LEFT = Treble +1 / -1.
-#   1 "TL" (Tilt)     : fixed direction per key, amplitude depending on the
-#                       current gains (see TL_STEPS):
-#                       UP = B- T+, DOWN = B+ T-, RIGHT = B+ T+, LEFT = B- T-.
-#                       The gain already "past the target" of the key moves by
-#                       0.5 or 0 instead of 1, so the gains are multiples of 0.5.
-# In both modes the stored values are the two gains and the DSP is the same
-# (tilt / preset morphing + compensation, see above and below). Only the keys
-# differ.
-TONE_KEY_MODES = ("BT", "TL")
-tone_mode_idx = 1
+if TONE_PROFILE not in TONE_PROFILES:
+    raise ValueError(f"Unknown TONE_PROFILE {TONE_PROFILE!r}")
 
 
 # ---------------------- Tone gain compensation ----------------------
@@ -446,8 +305,6 @@ tone_mode_idx = 1
 #     is applied (comp = -0.25 * 2 * ±6 = ∓3).
 #   - In between: linear interpolation, proportional to (bass + treble).
 #
-# The compensation applies in both key modes (BT and TL).
-#
 # Names of the filters used by the tone / loudness features.
 # They must match the filter names in the YAML pipeline.
 
@@ -460,98 +317,48 @@ LOUDNESS_FILTER = "L_Loudness"
 #  INTERNAL - DO NOT EDIT
 # ---------------------------------------------------------------------
 
-# Bass / Treble range, common to both filters.
-# Keep it ≤ 9.0 to preserve the 6-char display layout
-# (a negative gain below -9 would need 3 characters).
-TONE_MAX_DB = 6.0
+TONE_MAX_DB = 6.0           # Bass / Treble range. Keep <= 9.0 (6-char display)
 
-TASK_RESTART_DELAY_S = 2.0  # Seconds before a background task that crashed is restarted
-TONE_PUBLISH_MAX_POLLS = 4  # A tone / loudness publish is dropped if the config read from
-                            # CamillaDSP did not change within this many reads (about 2 s
-                            # while polling fast, longer at rest)
+# Debug switches, to turn on temporarily
+RAW_DEBUG = False           # Log every change of the active config text
+LMS_SYNC_DEBUG = False      # Log volume/mute changes and raw LMS notifications
+PROBE_DEBUG = False         # Log input probe measurements, to calibrate SIGNAL_ON_DB
 
-# CamillaDSP configs: PiCorePlayer's persistent partition (PCP_DIR), or ~ elsewhere.
-BASE_DIR   = PCP_DIR if os.path.isdir(PCP_DIR) else os.path.expanduser("~")
-CONFIG_DIR = BASE_DIR + "/camilladsp/configs/"
+# Ambient light sensor (ADC) -> display brightness
+ADC_LEVELS = [80, 1000, 2500, 3500]
+BRIGHTNESS_LEVELS = [0, 1, 2, 3, 7]
 
-# settings.json must survive a reboot. On piCorePlayer the script runs from
-# /usr/local/bin (RAM, rebuilt at every boot), so it goes next to the CamillaDSP
-# configs, on the persistent partition. Elsewhere it stays next to the script.
-if os.path.isdir(PCP_DIR):
-    SETTINGS_PATH = BASE_DIR + "/camilladsp/settings.json"
-else:
-    SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+VOLUME_KEYS = (KEY_BINDINGS['VOLUMEDOWN'], KEY_BINDINGS['VOLUMEUP'])
+ARROW_KEYS = (KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN'],
+              KEY_BINDINGS['RIGHT'], KEY_BINDINGS['LEFT'])
 
-# Config group prefix: "_X-", where X is a single uppercase letter.
-# "_A-" and "_B-" are used by the automatic source switching; a user can define
-# "_C-", "_D-", etc. and reach them in manual mode. A file whose name does
-# not match falls back to group A.
-_GROUP_RE = re.compile(r"^_([A-Z])-")
+LOUDNESS_MIN, LOUDNESS_MAX = -50, -10   # dB
+LOUDNESS_STEP = 5                       # dB per key press
 
-# Saved PER CONFIG, and driven by the tone screen and the ENTER key.
-# settings.json key -> (CamillaDSP filter, parameter)
-TONE_PARAMS = {
-    "bass_gain":     (BASS_FILTER, "gain"),
-    "treble_gain":   (TREBLE_FILTER, "gain"),
-}
+# Files. On piCorePlayer, both are on the persistent partition.
+CONFIG_DIR = (PCP_DIR if os.path.isdir(PCP_DIR) else os.path.expanduser("~")) + "/camilladsp/configs/"
+SETTINGS_PATH = (PCP_DIR + "/camilladsp/settings.json" if os.path.isdir(PCP_DIR)
+                 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json"))
 
-# The loudness filter (handled separately from the tone gains)
-# Rebound here as a (filter name, parameter) tuple
-LOUDNESS_FILTER = (LOUDNESS_FILTER, "reference_level")
+_GROUP_RE = re.compile(r"^_([A-Z])-")   # Config group prefix "_X-"; no match = group A
 
-# Arrow keys on the tone screen, BT mode only (see TONE_KEY_MODES):
-# key -> (bass step, treble step). The TL mode is computed by tl_steps()
-# below, because its steps depend on the current gains.
-TONE_ARROWS = {
-    "BT": {
-        KEY_BINDINGS['UP']:    ( 1,  0),
-        KEY_BINDINGS['DOWN']:  (-1,  0),
-        KEY_BINDINGS['RIGHT']: ( 0,  1),
-        KEY_BINDINGS['LEFT']:  ( 0, -1),
-    },
-}
-
-# TL mode: fixed direction per key. The gain whose step would move X away
-# from 0 is slowed down according to |X|:
-#   X == 0        : full steps on both gains
-#   0 < |X| <= 1  : that gain moves by 0.5
-#   |X| > 1       : that gain does not move
-# Cells: (bass step, treble step).
-#   UP    (B- T+) uses X = S = B + T
-#   DOWN  (B+ T-) uses X = S = B + T
-#   RIGHT (B+ T+) uses X = D = B - T
-#   LEFT  (B- T-) uses X = D = B - T
-TL_STEPS = {
-    KEY_BINDINGS['UP']: {
-        "zero": (-1.0,  1.0),
-        "pos_low": (-1.0,  0.5), "pos_high": (-1.0,  0.0),
-        "neg_low": (-0.5,  1.0), "neg_high": ( 0.0,  1.0)},
-    KEY_BINDINGS['DOWN']: {
-        "zero": ( 1.0, -1.0),
-        "pos_low": ( 0.5, -1.0), "pos_high": ( 0.0, -1.0),
-        "neg_low": ( 1.0, -0.5), "neg_high": ( 1.0,  0.0)},
-    KEY_BINDINGS['RIGHT']: {
-        "zero": ( 1.0,  1.0),
-        "pos_low": ( 0.5,  1.0), "pos_high": ( 0.0,  1.0),
-        "neg_low": ( 1.0,  0.5), "neg_high": ( 1.0,  0.0)},
-    KEY_BINDINGS['LEFT']: {
-        "zero": (-1.0, -1.0),
-        "pos_low": (-1.0, -0.5), "pos_high": (-1.0,  0.0),
-        "neg_low": (-0.5, -1.0), "neg_high": ( 0.0, -1.0)},
-}
+# Tone values saved per config: settings.json key -> (CamillaDSP filter, parameter)
+TONE_PARAMS = {"bass_gain": (BASS_FILTER, "gain"), "treble_gain": (TREBLE_FILTER, "gain")}
 
 
-def tl_steps(key, bass, treble):
-    """(bass step, treble step) of an arrow key in TL mode, from the current gains."""
-    if key in (KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN']):
-        x = bass + treble          # S
+def tone_step(value, direction):
+    """New value of a gain after one key press (direction +1 / -1): 0.5 dB
+    further on the key grid. A gain off the grid (set from the
+    web page, which works in 0.25 dB steps) lands on the grid, in the direction
+    of the key. The caller clamps to ±TONE_MAX_DB."""
+    n = value / 0.5
+    if abs(n - round(n)) < 1e-6:        # already on the grid
+        n = round(n) + direction
+    elif direction > 0:
+        n = math.ceil(n)
     else:
-        x = bass - treble          # D
-    if abs(x) < 1e-9:
-        case = "zero"
-    else:
-        case = ("pos" if x > 0 else "neg") + ("_low" if abs(x) <= 1.0 + 1e-9 else "_high")
-    return TL_STEPS[key][case]
+        n = math.floor(n)
+    return n * 0.5
 
 # =====================================================================
 #  CORE - shared by every feature
@@ -615,10 +422,7 @@ class VolumeState:
         return ev
 
     def unsubscribe(self, ev):
-        try:
-            self._events.remove(ev)
-        except ValueError:
-            pass
+        self._events.remove(ev)
 
     def config_data_expired(self):
         return (self.config_data_max_polls is not None
@@ -682,28 +486,15 @@ def quiet_age():
     return min(silence_age(), idle_age())
 
 
-def _read_capture_levels():
-    """(rms, peak) of the capture side, in a single CamillaDSP request
-    (pycamilladsp >= 5)."""
-    lv = cdsp.levels.levels()
-    return lv["capture_rms"], lv["capture_peak"]
-
-
 def is_silent():
     """RMS threshold, then crest factor (peak vs RMS). A steady noise floor
-    has peak ≈ RMS; real audio does not."""
-    rms, peak = _read_capture_levels()
-    rms_vals = list(rms.values()) if isinstance(rms, dict) else list(rms)
-    peak_vals = list(peak.values()) if isinstance(peak, dict) else list(peak)
-    if not rms_vals or not peak_vals:
-        return True
-
-    rms_db = max(float(v) for v in rms_vals)
+    has peak ≈ RMS; real audio does not. One CamillaDSP request
+    (pycamilladsp >= 5: lists of floats, one value per channel)."""
+    lv = cdsp.levels.levels()
+    rms_db = max(lv["capture_rms"])
     if rms_db <= SILENCE_RMS_DB:
         return True
-
-    peak_db = max(float(v) for v in peak_vals)
-    return (peak_db - rms_db) < CREST_MIN_DB
+    return (max(lv["capture_peak"]) - rms_db) < CREST_MIN_DB
 
 
 async def silence_monitor():
@@ -732,6 +523,14 @@ current_config_external = False # True when the config was chosen OUTSIDE this s
 
 
 # ---------- Filter helpers ----------
+def filter_params(filters, name):
+    """The 'parameters' dict of filter `name` in a `filters` dict, or None
+    (`filters` missing, filter absent, or no parameters)."""
+    f = filters.get(name) if isinstance(filters, dict) else None
+    params = f.get("parameters") if isinstance(f, dict) else None
+    return params if isinstance(params, dict) else None
+
+
 def active_filter_names(config):
     """Names of the filters really used by the pipeline. A filter defined in
     `filters:` but not listed in an (enabled) Filter step has no effect."""
@@ -744,32 +543,34 @@ def active_filter_names(config):
     return names
 
 
-def tone_filters_ready(config, active=None):
+def tone_filters_ready(config):
     """True if Bass, Treble AND Compensation are all defined AND used by the
     pipeline. Any missing or bypassed filter returns False: the tone screen
     then shows 'B----T' and no tone operation is performed. This single
     check is the only guard needed: everything downstream can then access
-    the filters directly. `active` (active_filter_names(config)) can be
-    passed to avoid a second pipeline traversal."""
-    if active is None:
-        active = active_filter_names(config)
-    filters = config.get("filters") or {}
+    the filters directly."""
+    active = active_filter_names(config)
+    filters = config.get("filters")
     return all(
-        filt in active and isinstance((filters.get(filt) or {}).get("parameters"), dict)
+        filt in active and filter_params(filters, filt) is not None
         for filt in (BASS_FILTER, TREBLE_FILTER, COMP_FILTER)
     )
 
 
-def tone_param(config, filt, name, active=None):
+def tone_gain_params(config=None):
+    """(bass, treble) 'parameters' dicts of `config` (default: the active
+    config). Only valid once tone_filters_ready() is true."""
+    filters = (config_active if config is None else config)["filters"]
+    return filters[BASS_FILTER]["parameters"], filters[TREBLE_FILTER]["parameters"]
+
+
+def tone_param(config, filt, name):
     """Read one parameter of a filter, or None (absent or not used by the
-    pipeline). Used together with tone_filters_ready() for Bass/Treble;
-    standalone for Loudness."""
-    if active is None:
-        active = active_filter_names(config)
-    if filt not in active:
+    pipeline)."""
+    if filt not in active_filter_names(config):
         return None
-    params = (config.get("filters") or {}).get(filt, {}).get("parameters")
-    return params.get(name) if isinstance(params, dict) else None
+    params = filter_params(config.get("filters"), filt)
+    return params.get(name) if params is not None else None
 
 
 # ---------- Loudness enable / disable ----------
@@ -780,7 +581,7 @@ def tone_param(config, filt, name, active=None):
 
 def loudness_steps(config):
     """Pipeline Filter steps (bypassed or not) that contain the loudness filter."""
-    name = LOUDNESS_FILTER[0]
+    name = LOUDNESS_FILTER
     return [step for step in (config.get("pipeline") or [])
             if isinstance(step, dict) and step.get("type") == "Filter"
             and isinstance(step.get("names"), list) and name in step["names"]]
@@ -790,7 +591,7 @@ def loudness_state(config):
     """True: loudness enabled. False: disabled (all its steps bypassed).
     None: the loudness filter is not defined or not used by the pipeline."""
     steps = loudness_steps(config)
-    if not steps or LOUDNESS_FILTER[0] not in (config.get("filters") or {}):
+    if not steps or LOUDNESS_FILTER not in (config.get("filters") or {}):
         return None
     return any(not step.get("bypassed") for step in steps)
 
@@ -801,15 +602,14 @@ def loudness_ref(config):
     while the loudness is disabled."""
     if loudness_state(config) is None:
         return None
-    filt = (config.get("filters") or {}).get(LOUDNESS_FILTER[0])
-    params = filt.get("parameters") if isinstance(filt, dict) else None
-    return params.get(LOUDNESS_FILTER[1]) if isinstance(params, dict) else None
+    params = filter_params(config.get("filters"), LOUDNESS_FILTER)
+    return params.get("reference_level") if params is not None else None
 
 
 def loudness_switchable(config):
     """True if every step holding the loudness filter holds nothing else."""
     steps = loudness_steps(config)
-    return bool(steps) and all(step["names"] == [LOUDNESS_FILTER[0]] for step in steps)
+    return bool(steps) and all(step["names"] == [LOUDNESS_FILTER] for step in steps)
 
 
 def set_loudness_enabled(config, on):
@@ -827,37 +627,27 @@ def set_loudness_enabled(config, on):
 
 
 def toggle_loudness():
-    """Short ENTER on the loudness screen: enable / disable the loudness and
-    push the pipeline to CamillaDSP."""
+    """Short ENTER on the loudness screen: enable / disable the loudness
+    (same path as the web page: pipeline pushed, settings saved, screen
+    redrawn)."""
     state = loudness_state(config_active)
     if state is None:
         return
-    if not loudness_switchable(config_active):
-        log.warning("[LOUDNESS] A pipeline step holds %s together with other "
-                    "filters: it cannot be bypassed alone", LOUDNESS_FILTER[0])
-        return
-    set_loudness_enabled(config_active, not state)
-    try:
-        _push_pipeline()
-    except Exception as e:
-        set_loudness_enabled(config_active, state)     # CamillaDSP refused: roll back
-        log.error("[LOUDNESS] Cannot apply the change: %s", e)
-        return
-    log.info("[LOUDNESS] %s", "OFF" if state else "ON")
-    display_loudness_info()
+    ok, err = set_loudness_api(enabled=not state)
+    if not ok:
+        log.warning("[LOUDNESS] %s", err)
 
 
-def get_all_tone_params(config):
+def get_all_tone_params():
     """Return the two tone gains and the loudness reference level in one call.
     bass and treble are both None unless ALL THREE tone filters are present
-    AND active. Single pipeline traversal (one active_filter_names call)."""
-    active = active_filter_names(config)
-    ready = tone_filters_ready(config, active)
+    AND active."""
+    bass, treble = get_tone_gains() or (None, None)
     return {
-        "bass":     tone_param(config, BASS_FILTER,   "gain", active) if ready else None,
-        "treble":   tone_param(config, TREBLE_FILTER, "gain", active) if ready else None,
-        "loudness":    loudness_ref(config),
-        "loudness_on": loudness_state(config),
+        "bass":     bass,
+        "treble":   treble,
+        "loudness":    loudness_ref(config_active),
+        "loudness_on": loudness_state(config_active),
     }
 
 
@@ -875,12 +665,12 @@ def get_tone(config):
 
 
 def apply_tone(filters, tone):
-    """Apply a saved tone dict. Filters missing from the config are ignored."""
+    """Apply a saved tone dict, gains limited to ±TONE_MAX_DB. Filters
+    missing from the config are ignored."""
     for key, (filt, param) in TONE_PARAMS.items():
-        if key in tone:
-            f = filters.get(filt)
-            if isinstance(f, dict) and isinstance(f.get("parameters"), dict):
-                f["parameters"][param] = tone[key]
+        params = filter_params(filters, filt)
+        if key in tone and params is not None:
+            params[param] = clamp(tone[key], -TONE_MAX_DB, TONE_MAX_DB)
 
 
 # ---------- Tone DSP profile ----------
@@ -890,61 +680,57 @@ def interp_log(v0, v1, t):
 
 
 def compute_dsp_params(bass, treble):
-    """Blend between the tilt and tone anchors based on the direction of
-    (bass, treble) relative to the N/S axis.
-      t = 0 : on N/S (bass = -treble) -> tilt anchor
-      t = 1 : 45° or more from N/S     -> tone anchor
-    Logarithmic interpolation for both frequencies and Q.
-    With bass == treble == 0, atan2(0, 0) gives t = 1 (inaudible anyway).
-    Same in BT and TL modes: only the arrow keys differ."""
+    """(bass freq, bass Q, treble freq, treble Q): blend between the tilt anchor
+    and the TONE_PROFILE anchor, logarithmically, with the direction of
+    (bass, treble) relative to the N/S axis:
+      t = 0 : on N/S (bass = -treble)  -> tilt anchor
+      t = 1 : 45° or more from N/S     -> profile anchor
+    With bass == treble == 0, atan2(0, 0) gives t = 1 (inaudible anyway)."""
     angle = math.degrees(math.atan2(treble, bass)) % 360
     d = abs((angle - 135.0) % 180.0)
     if d > 90.0:
         d = 180.0 - d
     t = min(1.0, d / 45.0)
 
-    preset = TONE_PRESETS[tone_preset_idx % len(TONE_PRESETS)]
-
-    bass_freq   = interp_log(TILT_BASS_FREQ,   preset["bass_freq"],   t)
-    treble_freq = interp_log(TILT_TREBLE_FREQ, preset["treble_freq"], t)
-    bass_q      = interp_log(TILT_NS_Q,        preset["bass_q"],      t)
-    treble_q    = interp_log(TILT_NS_Q,        preset["treble_q"],    t)
-
-    return (round(bass_freq, 1), round(bass_q, 2),
-            round(treble_freq, 1), round(treble_q, 2))
+    profile = TONE_PROFILES[TONE_PROFILE]
+    return (round(interp_log(TILT_BASS_FREQ,   profile["bass_freq"],   t), 1),
+            round(interp_log(TILT_Q,           profile["bass_q"],      t), 2),
+            round(interp_log(TILT_TREBLE_FREQ, profile["treble_freq"], t), 1),
+            round(interp_log(TILT_Q,           profile["treble_q"],    t), 2))
 
 
 def compute_comp(bass, treble):
     """comp = -0.25*(bass + treble). Zero on N/S (tilt preserves loudness);
-    full at E/W (filters add up). The clamp (= TONE_MAX_DB / 2, i.e. ±3 dB)
-    is only a safety net for gains outside the ±TONE_MAX_DB range, for
-    instance coming from a config file.
-    Same in BT and TL modes."""
-    limit = TONE_MAX_DB / 2
-    return round(clamp(-0.25 * (bass + treble), -limit, limit), 1) + 0.0   # + 0.0: no "-0.0"
+    full at E/W (filters add up)."""
+    return round(-0.25 * (bass + treble), 1) + 0.0   # + 0.0: no "-0.0"
 
 
 def apply_tone_to_config(config):
-    """Apply the tone profile in place. No-op unless Bass, Treble AND
-    Compensation are all present AND active (see tone_filters_ready)."""
+    """Apply the tone profile in place. Returns False (nothing done) unless
+    Bass, Treble AND Compensation are all present AND active (see
+    tone_filters_ready)."""
     if not tone_filters_ready(config):
-        return
+        return False
 
-    filters = config["filters"]
-    bass   = filters[BASS_FILTER]["parameters"].get("gain", 0.0) or 0.0
-    treble = filters[TREBLE_FILTER]["parameters"].get("gain", 0.0) or 0.0
+    bass_p, treble_p = tone_gain_params(config)
+    bass   = bass_p.get("gain", 0.0) or 0.0
+    treble = treble_p.get("gain", 0.0) or 0.0
 
-    bass_freq, bass_q, treble_freq, treble_q = compute_dsp_params(bass, treble)
-    comp = compute_comp(bass, treble)
-
-    filters[BASS_FILTER]["parameters"]["freq"]      = bass_freq
-    filters[BASS_FILTER]["parameters"]["q"]         = bass_q
-    filters[TREBLE_FILTER]["parameters"]["freq"]    = treble_freq
-    filters[TREBLE_FILTER]["parameters"]["q"]       = treble_q
-    filters[COMP_FILTER]["parameters"]["gain"] = comp
+    bass_p["freq"], bass_p["q"], treble_p["freq"], treble_p["q"] = compute_dsp_params(bass, treble)
+    config["filters"][COMP_FILTER]["parameters"]["gain"] = compute_comp(bass, treble)
+    return True
 
 
 TONE_FILTERS = (BASS_FILTER, TREBLE_FILTER, COMP_FILTER)
+
+
+def _patch_config(patch):
+    """Send a PatchConfig to CamillaDSP and publish config_active, so the
+    volume watcher does not take the change for an EXTERNAL one."""
+    cdsp.config.patch(patch)
+    vol_state.publish(vol_state.db, vol_state.muted,
+                      config_data=config_active,
+                      config_data_max_polls=4)
 
 
 def _push_filters(filter_names):
@@ -954,58 +740,34 @@ def _push_filters(filter_names):
     patch_filters = {name: filters[name] for name in filter_names if name in filters}
     if not patch_filters:
         return
-    cdsp.config.patch({"filters": patch_filters})
-    vol_state.publish(vol_state.db, vol_state.muted,
-                      config_data=config_active,
-                      config_data_max_polls=TONE_PUBLISH_MAX_POLLS)
+    _patch_config({"filters": patch_filters})
 
 
 def _push_pipeline():
     """Send only the pipeline via PatchConfig (a loudness step was bypassed or
     restored). A list is replaced as a whole by a patch, so the complete
-    pipeline is sent. Published like _push_filters, so the volume watcher does
-    not take it for an EXTERNAL change."""
-    cdsp.config.patch({"pipeline": config_active.get("pipeline") or []})
-    vol_state.publish(vol_state.db, vol_state.muted,
-                      config_data=config_active,
-                      config_data_max_polls=TONE_PUBLISH_MAX_POLLS)
+    pipeline is sent."""
+    _patch_config({"pipeline": config_active.get("pipeline") or []})
 
 
 def apply_tone_processing():
     """Push ONLY the affected filters to CamillaDSP (no full reload).
     No-op unless Bass, Treble AND Compensation are all present AND active."""
-    if not tone_filters_ready(config_active):
-        return
-    apply_tone_to_config(config_active)
-    _push_filters(TONE_FILTERS)
+    if apply_tone_to_config(config_active):
+        _push_filters(TONE_FILTERS)
 
 
-def toggle_tone_preset():
-    """Toggle the tone preset (def <-> beo) and re-display the select screen.
-    The DSP is applied only if the three tone filters are present AND active."""
-    global tone_preset_idx
-    tone_preset_idx = (tone_preset_idx + 1) % len(TONE_PRESETS)
-    preset = TONE_PRESETS[tone_preset_idx]
-    log.info("[TONE] Preset %s: bass %g Hz Q %g, treble %g Hz Q %g",
-             "DEF" if tone_preset_idx == 0 else "BEO",
-             preset["bass_freq"], preset["bass_q"],
-             preset["treble_freq"], preset["treble_q"])
-    apply_tone_processing()
-    settings["tone_preset_idx"] = tone_preset_idx
-    write_settings()
-    display_tone_preset_select()
-
-
-def toggle_tone_mode():
-    """Toggle the tone keys mode (BT <-> TL): only the arrow keys change, the
-    DSP is the same in both modes (no re-apply needed). Then re-display the
-    select screen."""
-    global tone_mode_idx
-    tone_mode_idx = (tone_mode_idx + 1) % len(TONE_KEY_MODES)
-    log.info("[TONE] Mode: %s", TONE_KEY_MODES[tone_mode_idx])
-    settings["tone_mode_idx"] = tone_mode_idx
-    write_settings()
-    display_tone_preset_select()
+def _clean_gains(item):
+    """{'bass', 'treble'} clamped to ±TONE_MAX_DB, or None if `item` is not a
+    pair of finite gains."""
+    try:
+        b, t = float(item["bass"]), float(item["treble"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(b) and math.isfinite(t)):
+        return None
+    return {"bass": clamp(b, -TONE_MAX_DB, TONE_MAX_DB),
+            "treble": clamp(t, -TONE_MAX_DB, TONE_MAX_DB)}
 
 
 def load_settings():
@@ -1018,12 +780,6 @@ def load_settings():
         data = {}
     configs = data.get("configs")
     last_config = data.get("last_config")
-    preset_idx = data.get("tone_preset_idx", 1)
-    if not isinstance(preset_idx, int) or not (0 <= preset_idx < len(TONE_PRESETS)):
-        preset_idx = 1
-    mode_idx = data.get("tone_mode_idx", 1)
-    if not isinstance(mode_idx, int) or not (0 <= mode_idx < len(TONE_KEY_MODES)):
-        mode_idx = 1
     saved_presets = data.get("tone_presets")
     if not isinstance(saved_presets, dict):
         saved_presets = {}
@@ -1035,37 +791,20 @@ def load_settings():
         "Clear":   {"bass": -2.0, "treble": 2.0},
         "Dark":    {"bass": 0.0,  "treble": -2.0},
     }
-    clean_presets = {}
-    for name, values in defaults.items():
-        item = saved_presets.get(name, values)
-        if isinstance(item, dict):
-            try:
-                b, t = float(item.get("bass", 0)), float(item.get("treble", 0))
-                if math.isfinite(b) and math.isfinite(t):
-                    clean_presets[name] = {"bass": clamp(b, -TONE_MAX_DB, TONE_MAX_DB),
-                                           "treble": clamp(t, -TONE_MAX_DB, TONE_MAX_DB)}
-                    continue
-            except (TypeError, ValueError):
-                pass
-        clean_presets[name] = dict(values)
+    clean_presets = {name: _clean_gains(saved_presets.get(name)) or dict(values)
+                     for name, values in defaults.items()}
     for name, item in saved_presets.items():
-        if name in clean_presets or not isinstance(name, str) or not name.strip() or not isinstance(item, dict):
+        if name in clean_presets or not isinstance(name, str) or not name.strip():
             continue
-        try:
-            b, t = float(item.get("bass", 0)), float(item.get("treble", 0))
-            if math.isfinite(b) and math.isfinite(t):
-                clean_presets[name.strip()[:32]] = {"bass": clamp(b, -TONE_MAX_DB, TONE_MAX_DB),
-                                                    "treble": clamp(t, -TONE_MAX_DB, TONE_MAX_DB)}
-        except (TypeError, ValueError):
-            pass
+        gains = _clean_gains(item)
+        if gains is not None:
+            clean_presets[name.strip()[:32]] = gains
     active = data.get("tone_active", "Neutral")
     if active not in clean_presets:
         active = "Neutral"
     return {
         "configs": configs if isinstance(configs, dict) else {},
         "last_config": last_config if isinstance(last_config, dict) else {},
-        "tone_preset_idx": preset_idx,
-        "tone_mode_idx": mode_idx,
         "tone_presets": clean_presets,
         "tone_active": active,
     }
@@ -1082,7 +821,7 @@ def write_settings():
 def save_audio_settings(config, write=True):
     """Store tone + loudness per config, then write settings.json (unless
     write=False: the caller writes it itself right after). How the values are
-    shared between configs is decided by SAVE_MODE in change_config.
+    shared between configs is decided in change_config.
     A config chosen OUTSIDE this script is not stored."""
     if not TONE_ACTIVE:
         return
@@ -1116,10 +855,9 @@ def apply_saved_values(filters, saved):
     Filters missing from the config are ignored (Loudness is optional)."""
     if saved:
         apply_tone(filters, saved)
-        if "loudness_ref" in saved:
-            f = filters.get(LOUDNESS_FILTER[0])
-            if isinstance(f, dict) and isinstance(f.get("parameters"), dict):
-                f["parameters"][LOUDNESS_FILTER[1]] = saved["loudness_ref"]
+        params = filter_params(filters, LOUDNESS_FILTER)
+        if "loudness_ref" in saved and params is not None:
+            params["reference_level"] = saved["loudness_ref"]
 
 
 def apply_saved_loudness_state(config, saved):
@@ -1151,14 +889,13 @@ def init_tone():
     saved = settings["configs"].get(current_config_key)
     load_prev_values(saved)
     if is_complete_config(config_active):
-        filters = config_active.get("filters")
-        apply_saved_values(filters if isinstance(filters, dict) else {}, saved)
+        apply_saved_values(config_active.get("filters"), saved)
         loudness_changed = apply_saved_loudness_state(config_active, saved)
         apply_tone_processing()
         # apply_tone_processing only pushes the tone filters: the saved
         # loudness level and enabled state must be pushed too.
         if saved and "loudness_ref" in saved and loudness_state(config_active) is not None:
-            _push_filters((LOUDNESS_FILTER[0],))
+            _push_filters((LOUDNESS_FILTER,))
         if loudness_changed:
             _push_pipeline()
 
@@ -1182,24 +919,22 @@ def resync_after_reconnect():
     new_active = cdsp.config.active() or {}
     path = cdsp.config.file_path()
     new_key = config_key(path) if path else None
-    if new_key and current_config_key and new_key != current_config_key:
+    switched = bool(new_key and current_config_key and new_key != current_config_key)
+    if switched or (new_key == current_config_key and not current_config_external):
+        # Another config: save the one we leave. Same config: CamillaDSP came
+        # back with the file values; save the in-memory tone / loudness first,
+        # so that they are re-applied below instead of the older values of
+        # settings.json.
         try:
             save_audio_settings(config_active)
         except Exception as e:
             log.warning("Resync: could not save the settings (%s)", e)
+    if switched:
         log.info("[CONFIG] External change after a CamillaDSP restart: %s -> %s (%s)",
                  current_config_key, new_key,
                  "previous config not saved: it was already external"
                  if current_config_external else "previous config saved")
         current_config_external = True
-    elif new_key == current_config_key and not current_config_external:
-        # Same config: CamillaDSP came back with the file values. Save the
-        # in-memory tone / loudness first, so that they are re-applied below
-        # instead of the older values of settings.json.
-        try:
-            save_audio_settings(config_active)
-        except Exception as e:
-            log.warning("Resync: could not save the settings (%s)", e)
     if isinstance(new_active, dict) and new_active:
         config_active = new_active
     current_config_key = new_key
@@ -1207,9 +942,8 @@ def resync_after_reconnect():
     saved = settings["configs"].get(current_config_key) if current_config_key else None
     load_prev_values(saved)
     if TONE_ACTIVE and is_complete_config(config_active):
-        filters = config_active.get("filters")
         if not current_config_external:
-            apply_saved_values(filters if isinstance(filters, dict) else {}, saved)
+            apply_saved_values(config_active.get("filters"), saved)
             apply_saved_loudness_state(config_active, saved)
             apply_tone_to_config(config_active)
         cdsp.config.set_active(config_active)
@@ -1224,15 +958,15 @@ async def supervised(name, factory):
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("Task '%s' crashed, restarting in %g s", name, TASK_RESTART_DELAY_S)
-            await asyncio.sleep(TASK_RESTART_DELAY_S)
+            log.exception("Task '%s' crashed, restarting in %g s", name, 2.0)
+            await asyncio.sleep(2.0)
 
 
 def poll_delay():
     """Fast polling while the user interacts, slow otherwise."""
-    if is_volume_key_held or idle_age() < POLL_FAST_WINDOW_S:
-        return POLL_INTERVAL_S
-    return POLL_IDLE_S
+    if is_volume_key_held or idle_age() < 10:
+        return 0.25
+    return 1.0
 
 
 async def cdsp_poller():
@@ -1257,7 +991,7 @@ async def cdsp_poller():
             muted = bool(cdsp.volume.main_mute())
 
             path = active = None
-            if n % PATH_EVERY == 0:
+            if n % 2 == 0:
                 path = cdsp.config.file_path()
                 # Skip the config read while a volume key is held, otherwise
                 # the volume display stutters on every repeat (the remote
@@ -1287,7 +1021,7 @@ async def cdsp_poller():
             last_raw = None            # force a re-parse after the reconnection
             if failures == 1 or failures % 20 == 0:
                 log.warning("CamillaDSP unreachable (%s), reconnecting...", e)
-            await asyncio.sleep(CDSP_RECONNECT_DELAY_S)
+            await asyncio.sleep(2.0)
             try:
                 reconnect_cdsp()
                 resync_after_reconnect()
@@ -1351,9 +1085,6 @@ def find_config_file(active_config):
     return None
 
 
-_MISSING = object()
-
-
 async def change_config(config_pattern, cycle=True):
     """Switch config within the group of files matching the pattern.
     cycle=True : next file of the group if the active config belongs to it.
@@ -1361,9 +1092,8 @@ async def change_config(config_pattern, cycle=True):
     A file that cannot be read, or that is not a complete config, is skipped:
     the next file of the group is tried instead.
 
-    SAVE_MODE controls what is copied from the config we leave into the new
-    one before it is applied (see the SETTINGS block). The values are always
-    saved per config; SAVE_MODE only decides what gets copied. If CamillaDSP
+    Within a group, the tone + loudness of the config we leave are copied into
+    the new one before it is applied. If CamillaDSP
     rejects the new config, the previous settings entry of the target is put
     back.
 
@@ -1439,30 +1169,14 @@ async def change_config(config_pattern, cycle=True):
     new_key = config_key(new_config_path)
     new_group = _prefix_of(new_config_path)
 
-    # SAVE_MODE copy. Written into settings["configs"][new_key] BEFORE applying,
-    # so apply_saved_values below picks the copy up. No write_settings() here:
-    # the one at the end of a successful switch saves it.
-    # Nothing is copied from a config chosen outside this script.
-    previous_entry = settings["configs"].get(new_key, _MISSING)
-    if SAVE_MODE != "all_config" and not current_config_external:
-        same_group = (new_group == _prefix_of(current_config))
+    # Within a group, the values of the config we leave are copied into the new
+    # one (stored in settings only once CamillaDSP has accepted the config).
+    # Nothing is copied between groups, nor from a config chosen outside this script.
+    saved = settings["configs"].get(new_key)
+    if not current_config_external and new_group == _prefix_of(current_config):
         old_entry = settings["configs"].get(current_config_key)
         if isinstance(old_entry, dict):
-            if SAVE_MODE == "all_group" and same_group:
-                settings["configs"][new_key] = dict(old_entry)
-            elif SAVE_MODE == "half" and same_group:
-                # Copy: the existing entry must stay untouched for the rollback
-                entry_b = settings["configs"].get(new_key)
-                entry_b = dict(entry_b) if isinstance(entry_b, dict) else {}
-                if "loudness_ref" in old_entry:
-                    entry_b["loudness_ref"] = old_entry["loudness_ref"]
-                if "loudness_on" in old_entry:
-                    entry_b["loudness_on"] = old_entry["loudness_on"]
-                settings["configs"][new_key] = entry_b
-            elif SAVE_MODE == "same_everywhere":
-                settings["configs"][new_key] = dict(old_entry)
-
-    saved = settings["configs"].get(new_key)
+            saved = dict(old_entry)
     apply_saved_values(filters, saved)
     apply_saved_loudness_state(new_config_data, saved)
 
@@ -1472,9 +1186,9 @@ async def change_config(config_pattern, cycle=True):
 
     # Make relative filter file names absolute
     config_dir = os.path.dirname(os.path.abspath(new_config_path))
-    for f in filters.values():
-        params = f.get("parameters") if isinstance(f, dict) else None
-        filename = params.get("filename") if isinstance(params, dict) else None
+    for name in filters:
+        params = filter_params(filters, name)
+        filename = params.get("filename") if params is not None else None
         if isinstance(filename, str) and filename and not os.path.isabs(filename):
             params["filename"] = os.path.normpath(os.path.join(config_dir, filename))
 
@@ -1484,15 +1198,13 @@ async def change_config(config_pattern, cycle=True):
         cdsp.config.set_file_path(new_config_path)
     except Exception as e:
         log.error("Failed to apply config %s: %s", new_config_path, e)
-        if previous_entry is _MISSING:
-            settings["configs"].pop(new_key, None)
-        else:
-            settings["configs"][new_key] = previous_entry
         return
 
     config_active = new_config_data
     current_config_key = new_key
     current_config_external = False
+    if saved is not None:
+        settings["configs"][new_key] = saved
     update_ext_relay()
 
     load_prev_values(saved)
@@ -1543,8 +1255,7 @@ async def volume_watcher_loop():
         current_path = vol_state.config_path
         current_active = vol_state.config_active
 
-        config_changed = (current_active is not None
-                          and current_active is not last_active
+        config_changed = (current_active is not last_active
                           and current_active != last_active)
 
         if config_changed:
@@ -1621,7 +1332,6 @@ async def volume_watcher_loop():
                 resync_retries = 0
 
                 redraw = {"tone": display_tone_info,
-                          "tone_select": display_tone_preset_select,
                           "loudness": display_loudness_info}.get(last_displayed)
                 if redraw and not scroll_active() and not display_is_off:
                     redraw()
@@ -1660,11 +1370,8 @@ async def volume_watcher_loop():
                 touch_activity()
                 display_volume_info(current_volume, current_mute)
 
-            elif (volume_changed and not is_volume_key_held
-                    and not scroll_active() and not display_is_off):
-                display_volume_info(current_volume, current_mute)
-
-            elif (last_displayed == "volume" and not is_volume_key_held
+            elif ((volume_changed or last_displayed == "volume")
+                    and not is_volume_key_held
                     and not scroll_active() and not display_is_off):
                 display_volume_info(current_volume, current_mute)
 
@@ -1693,7 +1400,7 @@ def player_id():
     return LMS_PLAYER_MANUAL or detect_player_mac()
 
 
-def send_lms_command(command, quiet=False):
+def send_lms_command(command):
     """Own socket (no shared state): safe to run in a thread. The reply is
     read until LMS closes the connection (after our "exit")."""
     try:
@@ -1708,8 +1415,7 @@ def send_lms_command(command, quiet=False):
                 chunks.append(chunk)
             return b"".join(chunks).decode("utf-8").strip()
     except Exception as e:
-        if not quiet:
-            log.error("LMS command failed: %s", e)
+        log.error("LMS command failed: %s", e)
         return None
 
 
@@ -1720,7 +1426,7 @@ def bt_pause():
     phone is connected or if it is already paused."""
     try:
         subprocess.run(["bluetoothctl"], input="menu player\npause\nquit\n",
-                       capture_output=True, text=True, timeout=BT_CMD_TIMEOUT_S)
+                       capture_output=True, text=True, timeout=4.0)
     except Exception as e:
         log.warning("[BT] pause failed: %s", e)
 
@@ -1731,20 +1437,13 @@ def bt_pause():
 # before our last write (otherwise a stale reading could undo a change just
 # received from LMS). Inspired by mbrennwa/camilla_LMS_volume_sync.
 
-bridge_log = logging.getLogger("lms_bridge")
-
-
 class LmsBridge:
-    def __init__(self, player, state, set_volume_db, set_mute, lms_addr, *,
-                 restore_window_s, connect_timeout_s, debug=False):
+    RESTORE_WINDOW_S = 0.5      # after an unmute: LMS volumes are corrected for this long
+    CONNECT_TIMEOUT_S = 5
+    RETRY_S = 5                 # delay before reconnecting to LMS
+
+    def __init__(self, player):
         self.pq = quote(player, safe="")
-        self.state = state
-        self.set_volume_db = set_volume_db
-        self.set_mute = set_mute
-        self.lms_addr = lms_addr
-        self.debug = debug
-        self.restore_window_s = restore_window_s
-        self.connect_timeout_s = connect_timeout_s
         player_re = re.escape(player)
         self._re_vol = re.compile(
             rf"{player_re} prefset server volume (-?\d+(?:\.\d+)?)$", re.I)
@@ -1762,7 +1461,7 @@ class LmsBridge:
         self._written_at = 0.0     # time of our last write to CamillaDSP
 
     def _say(self, message):
-        bridge_log.info("[LMS sync] %s", message)
+        log.info("[LMS sync] %s", message)
 
     def _send(self, cmd):
         w = self._writer
@@ -1773,14 +1472,14 @@ class LmsBridge:
     def _write_volume(self, p):
         self.prev = None
         try:
-            self.set_volume_db(pct_to_db(p))
+            cdsp.volume.set_main_volume(pct_to_db(p))
         except Exception as e:
             self._say(f"cannot write volume to CamillaDSP: {e!r}")
         self._written_at = time.monotonic()
 
     def _apply_mute_to_camilla(self, new):
         try:
-            self.set_mute(new)
+            cdsp.volume.set_main_mute(new)
         finally:
             self._written_at = time.monotonic()
 
@@ -1790,10 +1489,10 @@ class LmsBridge:
         # window starts here: during it, wrong volumes announced by LMS are
         # corrected, and no volume is pushed from CamillaDSP to LMS.
         self.muted = new
-        if self.debug:
+        if LMS_SYNC_DEBUG:
             self._say(f"{origin} mute={new}")
         apply(new)
-        self.restore_until = 0.0 if new else time.monotonic() + self.restore_window_s
+        self.restore_until = 0.0 if new else time.monotonic() + self.RESTORE_WINDOW_S
 
     def _on_lms_volume(self, p):
         if time.monotonic() < self.restore_until:
@@ -1805,12 +1504,12 @@ class LmsBridge:
             return
         if p != self.pct:   # echo of our own push has p == pct
             self.pct = p
-            if self.debug:
+            if LMS_SYNC_DEBUG:
                 self._say(f"LMS {p}% -> Camilla {pct_to_db(p):.1f} dB")
             self._write_volume(p)
 
     def _on_line(self, line):
-        if self.debug and "prefset server" in line:
+        if LMS_SYNC_DEBUG and "prefset server" in line:
             self._say(f"<< {line}")
         m = self._re_mute.match(line)
         if m:
@@ -1833,7 +1532,7 @@ class LmsBridge:
         p = db_to_pct(db)
         if p != self.pct and p == self.prev:   # seen on two consecutive readings
             self.pct, self.prev = p, None
-            if self.debug:
+            if LMS_SYNC_DEBUG:
                 self._say(f"Camilla {p}% -> LMS")
             self._send(f"{self.pq} mixer volume {p}")
         else:
@@ -1850,7 +1549,7 @@ class LmsBridge:
         while True:
             await ev.wait()
             ev.clear()
-            st = self.state
+            st = vol_state
             if st.db is None or st.stamp <= self._written_at:
                 continue   # reading started before our last write: stale
             self._on_camilla_reading(st.db, bool(st.muted))
@@ -1858,21 +1557,21 @@ class LmsBridge:
     async def run_session(self):
         """One bridge session. Ends only by raising an exception or being cancelled."""
         self._reset()
-        ev = self.state.subscribe()
+        ev = vol_state.subscribe()
         try:
-            while self.state.db is None:
+            while vol_state.db is None:
                 await ev.wait()
                 ev.clear()
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(*self.lms_addr, limit=1 << 20),
-                timeout=self.connect_timeout_s)
+                asyncio.open_connection(*LMS_ADDR, limit=1 << 20),
+                timeout=self.CONNECT_TIMEOUT_S)
             self._writer = writer
             self._say("Connected to LMS CLI")
             self._last_err = None
 
             # At startup, CamillaDSP wins: its values are pushed to LMS
-            self.pct = db_to_pct(self.state.db)
-            self.muted = bool(self.state.muted)
+            self.pct = db_to_pct(vol_state.db)
+            self.muted = bool(vol_state.muted)
             self._send("listen 1")
             self._send(f"{self.pq} mixer volume {self.pct}")
             self._send(f"{self.pq} mixer muting {int(self.muted)}")
@@ -1891,7 +1590,7 @@ class LmsBridge:
                     t.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
         finally:
-            self.state.unsubscribe(ev)
+            vol_state.unsubscribe(ev)
             w, self._writer = self._writer, None
             if w is not None:
                 try:
@@ -1899,7 +1598,7 @@ class LmsBridge:
                 except Exception:
                     pass
 
-    async def run_forever(self, *, retry_s):
+    async def run_forever(self):
         while True:
             try:
                 await self.run_session()
@@ -1907,9 +1606,9 @@ class LmsBridge:
                 raise
             except Exception as e:
                 if repr(e) != self._last_err:
-                    self._say(f"Bridge error: {e!r}, retrying every {retry_s:g}s")
+                    self._say(f"Bridge error: {e!r}, retrying every {self.RETRY_S}s")
                     self._last_err = repr(e)
-            await asyncio.sleep(retry_s)
+            await asyncio.sleep(self.RETRY_S)
 
 
 async def lms_bridge_task():
@@ -1924,18 +1623,11 @@ async def lms_bridge_task():
         except Exception as e:
             if not warned:
                 log.warning("[LMS sync] cannot find the player (%s), retrying every %s s",
-                            e, LMS_RETRY_S)
+                            e, 5)
                 warned = True
-            await asyncio.sleep(LMS_RETRY_S)
+            await asyncio.sleep(5)
 
-    bridge = LmsBridge(
-        player, vol_state,
-        set_volume_db=cdsp.volume.set_main_volume,
-        set_mute=cdsp.volume.set_main_mute,
-        lms_addr=LMS_ADDR, debug=LMS_SYNC_DEBUG,
-        restore_window_s=LMS_RESTORE_WINDOW_S,
-        connect_timeout_s=LMS_CONNECT_TIMEOUT_S)
-    await bridge.run_forever(retry_s=LMS_RETRY_S)
+    await LmsBridge(player).run_forever()
 
 
 # =====================================================================
@@ -2040,13 +1732,17 @@ ext_relay_on = False             # Known state: the GPIO is only written on a ch
                                 # The input is claimed (inactive) at startup.
 
 
-def release_ext_relay():
-    if not ENABLE_EXT_RELAY:
-        return
+def _free_ext_relay():
     try:
         lgpio.gpio_free(h, EXT_RELAY_GPIO)
     except Exception:
         pass
+
+
+def release_ext_relay():
+    if not ENABLE_EXT_RELAY:
+        return
+    _free_ext_relay()
     lgpio.gpio_claim_input(h, EXT_RELAY_GPIO)
 
 
@@ -2060,10 +1756,7 @@ def update_ext_relay():
     want = _prefix_of(current_config_key) == 'B'
     if want == ext_relay_on:
         return
-    try:
-        lgpio.gpio_free(h, EXT_RELAY_GPIO)
-    except Exception:
-        pass
+    _free_ext_relay()
     if want:
         lgpio.gpio_claim_output(h, EXT_RELAY_GPIO, 0)
     else:
@@ -2077,7 +1770,7 @@ def update_ext_relay():
 # =====================================================================
 
 
-last_displayed = None           # "volume", "tone", "tone_select", "loudness", "message", "clock"
+last_displayed = None           # "volume", "tone", "loudness", "message", "clock"
 blank_volume_when_mute = False
 display_is_off = False
 
@@ -2134,14 +1827,6 @@ def clear_display():
     tm.write(tm.encode_string(" " * 6))
 
 
-def blank_display():
-    global display_is_off
-    if not ENABLE_DISPLAY:
-        return
-    clear_display()
-    display_is_off = True
-
-
 _last_clock_str = None          # Last string drawn by draw_clock(), used to avoid
                                 # rewriting the TM1637 every second when the
                                 # displayed minute has not changed. Reset to None
@@ -2153,8 +1838,6 @@ def draw_clock():
     """Draw HHh MM. Writes only when the displayed text changes (once a minute),
     so a redraw does not hit the TM1637 bus for nothing."""
     global _last_clock_str
-    if not ENABLE_DISPLAY:
-        return
     clock_str = time.strftime("%Hh %M")
     if clock_str == _last_clock_str:
         return
@@ -2166,25 +1849,21 @@ def draw_clock():
 
 
 def sleep_display():
-    """Called when the display should sleep (silence + no key press).
-    With ENABLE_CLOCK: shows the clock and keeps display_is_off True, so any
-    key press still wakes the volume screen. Without: blanks as before.
+    """Called when the display should sleep (silence + no key press): shows the
+    clock (HHh MM) and keeps display_is_off True, so any key press still wakes
+    the volume screen.
     Does nothing once the shutdown has started: the HALT message must stay."""
     global display_is_off, last_displayed, _last_clock_str
     if not ENABLE_DISPLAY or shutting_down:
         return
-    if ENABLE_CLOCK:
-        display_is_off = True
-        last_displayed = "clock"
-        # Force the next draw_clock to redraw from scratch: the previous
-        # clock string was drawn with the same encoding, but the display may
-        # have been cleared in between (blank_display from another path, a
-        # scroll that used the display, ...). Without this reset, draw_clock
-        # would skip the write and the screen would stay blank.
-        _last_clock_str = None
-        draw_clock()
-    else:
-        blank_display()
+    display_is_off = True
+    last_displayed = "clock"
+    # Force the next draw_clock to redraw from scratch: the previous clock
+    # string was drawn with the same encoding, but the display may have been
+    # used in between (a scroll, ...). Without this reset, draw_clock would
+    # skip the write and the screen would stay blank.
+    _last_clock_str = None
+    draw_clock()
 
 
 # ---------- Scrolling messages ----------
@@ -2244,8 +1923,8 @@ async def _scroll_coro(text):
     text = " " + text + " " * 6
     for i in range(len(text) - 5):
         show(text[i:i + 6])
-        await asyncio.sleep(SCROLL_FRAME_DELAY)
-    await asyncio.sleep(SCROLL_END_PAUSE)
+        await asyncio.sleep(0.35)
+    await asyncio.sleep(0.6)
 
 
 def scroll_message(text):
@@ -2276,17 +1955,9 @@ def _strip_accents(s):
     )
 
 
-def _tm1637_char_ok(c):
-    """True if the character can be displayed. Everything else is filtered
-    out before encoding, to avoid a ValueError in encode_char()."""
-    o = ord(c)
-    return (o == 32 or o == 42 or o == 45
-            or 48 <= o <= 57 or 65 <= o <= 90 or 97 <= o <= 122
-            or c == '_' or c == '|')
-
-
-def _filter_display_label(s):
-    return "".join(c for c in s if _tm1637_char_ok(c))
+# Characters the display can show. Everything else is removed before encoding,
+# to avoid a ValueError in encode_char().
+_NOT_DISPLAYABLE_RE = re.compile(r"[^ *\-0-9A-Za-z_|]")
 
 
 def get_config_display_label():
@@ -2294,17 +1965,17 @@ def get_config_display_label():
     "_X-" is reduced to a single "_" ("_B-television" -> "_te"). The '|'
     character is a safety net for a non-renamed file: it shows up instead of
     silently displaying a shifted name."""
-    title = config_active.get("title") if isinstance(config_active, dict) else None
+    title = config_active.get("title")
     if title:
         label = title.strip()
     else:
         path = vol_state.config_path or cdsp.config.file_path()
-        label = os.path.splitext(os.path.basename(path))[0] if path else "---"
+        label = os.path.splitext(os.path.basename(path))[0] if path else ""
         m = _GROUP_RE.match(label)
         if m:
             label = "_" + label[m.end():]
     label = _strip_accents(label)
-    label = _filter_display_label(label)
+    label = _NOT_DISPLAYABLE_RE.sub("", label)
     if not label:
         label = "---"
     return label[:3].ljust(3)
@@ -2314,9 +1985,9 @@ def display_volume_info(current_volume=None, is_muted=None):
     """Show the config label and the volume.
 
     Indicators (blink phase shared by all):
-      segs[0..2] DP : CONF MANUAL (auto switch OFF)
-      segs[3] DP    : TONE active (bass or treble non-zero), fixed
-      segs[3] Seg G : separator; blinks when POWER auto is OFF
+      segs[2] DP    : CONF MANUAL (auto switch OFF), blinking
+      segs[3] DP    : POWER auto OFF (relay forced off by the POWER key), blinking
+      segs[3] Seg G : separator, always on
       segs[5] DP    : half-dB indicator
       label (3 chars): blinks when the config was chosen OUTSIDE this script
     """
@@ -2356,24 +2027,15 @@ def display_volume_info(current_volume=None, is_muted=None):
     if has_half:
         segs[5] |= 0x80
 
-    p = get_all_tone_params(config_active)
+    # Seg G on segs[3]: separator, always on.
+    segs[3] |= 0x40
 
-    # DP on segs[3]: TONE active, fixed.
-    if any(p[k] for k in ("bass", "treble")):
+    # DP on segs[3]: POWER auto OFF (relay forced off by the POWER key), blinking.
+    if ENABLE_AUTO_POWEROFF and not auto_power_enabled and blink_on():
         segs[3] |= 0x80
 
-    # Seg G on segs[3]: permanent separator, blinks when POWER auto is OFF
-    # (relay forced off by the POWER key).
-    if ENABLE_AUTO_POWEROFF and not auto_power_enabled:
-        if blink_on():
-            segs[3] |= 0x40
-    else:
-        segs[3] |= 0x40
-
-    # DP on the three label characters: CONF MANUAL, blinking.
+    # DP on segs[2] (last label character): CONF MANUAL (auto switch OFF), blinking.
     if ENABLE_AUTO_SWITCH and not auto_switch_enabled and blink_on():
-        segs[0] |= 0x80
-        segs[1] |= 0x80
         segs[2] |= 0x80
 
     tm.write(swap(segs))
@@ -2381,22 +2043,12 @@ def display_volume_info(current_volume=None, is_muted=None):
     display_is_off = False
 
 
-def _tone_gain_text(value):
-    """(text, half) of a gain: integer part of the absolute value with its sign,
-    half=True if the absolute value has an extra half unit (the decimal point
-    is then lit on the digit). Gains are multiples of 0.5."""
-    mag = abs(value)
-    whole = int(mag)
-    half = (mag - whole) >= 0.25
-    neg = value < 0 and (whole > 0 or half)
-    return ("-" if neg else "") + str(whole), half
-
-
-def _tone_segments_tl(bass, treble):
-    """TL mode layout, 6 positions: B | |bass| | bass sign | treble sign | |treble| | T.
+def _tone_segments(bass, treble):
+    """Tone screen, 6 positions: B | |bass| | bass sign | treble sign | |treble| | T.
     The sign is a bar: low (segment D) if negative, middle (segment G) if zero,
     top (segment A) if positive. A decimal point on a digit marks an extra half
-    unit, like in the BT layout (gains are multiples of 0.5)."""
+    unit (from 0.25 up: the web circle works in quarters, which are shown
+    approximately)."""
     segs = bytearray(6)
     segs[0] = tm.encode_char('B')
     segs[5] = tm.encode_char('T')
@@ -2416,41 +2068,30 @@ def _tone_segments_tl(bass, treble):
 
 
 def display_tone_info():
-    """BT mode: 'B{xx}T{yy}'. TL mode: 'B{|b|}{sign}{sign}{|t|}T' (see
-    _tone_segments_tl). 'B----T' if the tone filters are not ready.
-    A decimal point on the bass or treble digit marks an extra half unit
-    (like the half-dB indicator of the volume): -1.5 shows '-1.', 1.5 shows '1.'
-    in BT mode."""
+    """Tone screen (see _tone_segments), or 'B----T' if the three tone filters
+    are not ready."""
     global last_displayed
-    p = get_all_tone_params(config_active)
+    p = get_all_tone_params()
 
     if p['bass'] is None or p['treble'] is None:
         show("B----T")
-    elif TONE_KEY_MODES[tone_mode_idx] == "TL":
-        tm.write(swap(_tone_segments_tl(p['bass'], p['treble'])))
     else:
-        b_txt, b_half = _tone_gain_text(p['bass'])
-        t_txt, t_half = _tone_gain_text(p['treble'])
-        segs = encode_string_extended(tm, f"B{b_txt:<2}{t_txt:>2}T")
-        if b_half:
-            segs[len(b_txt)] |= 0x80   # bass digit (left-aligned, positions 1-2)
-        if t_half:
-            segs[4] |= 0x80            # treble digit (right-aligned, positions 3-4)
-        tm.write(swap(segs))
+        tm.write(swap(_tone_segments(p['bass'], p['treble'])))
     last_displayed = "tone"
 
 
-def display_tone_preset_select():
-    """'BT def', 'BT beo', 'TL def' or 'TL beo': keys mode, then DSP preset.
-    DOWN toggles def / beo, UP toggles BT / TL, LEFT and RIGHT exit."""
-    global last_displayed
-    show(TONE_KEY_MODES[tone_mode_idx] + " " + ("def" if tone_preset_idx == 0 else "beo"))
-    last_displayed = "tone_select"
+def show_screen(draw):
+    """Show a screen on request of the web page: wake the display first, and
+    leave a scrolling message alone."""
+    if ENABLE_DISPLAY and not scroll_active():
+        if display_is_off:
+            display_volume_info()
+        draw()
 
 
 def display_loudness_info():
     global last_displayed
-    p = get_all_tone_params(config_active)
+    p = get_all_tone_params()
     if p['loudness_on'] is False:
         show("LDNOFF")
     else:
@@ -2473,9 +2114,9 @@ def adc_to_brightness(adc_value):
     else:
         target_level = len(BRIGHTNESS_LEVELS) - 1
 
-    if target_level > last_level and adc_value > ADC_LEVELS[last_level] * (1 + HYSTERESIS_RATIO):
+    if target_level > last_level and adc_value > ADC_LEVELS[last_level] * (1 + 0.03):
         last_level = target_level
-    elif target_level < last_level and adc_value < ADC_LEVELS[target_level] * (1 - HYSTERESIS_RATIO):
+    elif target_level < last_level and adc_value < ADC_LEVELS[target_level] * (1 - 0.03):
         last_level = target_level
 
     return BRIGHTNESS_LEVELS[last_level]
@@ -2511,7 +2152,7 @@ async def adc_reader_loop():
                 except ValueError:
                     log.warning("Non-numeric input received: %s", line)
 
-        await asyncio.sleep(ADC_READ_INTERVAL_S)
+        await asyncio.sleep(1.0)
 
 
 # ---------- Display housekeeping ----------
@@ -2578,8 +2219,6 @@ async def clock_loop():
 
     The `not shutting_down` guard prevents the clock from overwriting the
     HALT message that shutdown_system() has just displayed."""
-    if not ENABLE_DISPLAY or not ENABLE_CLOCK:
-        return
     while True:
         await asyncio.sleep(60.0 - time.time() % 60.0 + 0.05)
         if (display_is_off and last_displayed == "clock"
@@ -2634,27 +2273,23 @@ def toggle_auto_switch():
 # Automatism OFF: no probing, no switching, no pause. BACK cycles within
 # the active group, HOMEPAGE cycles groups.
 
-def _levels(data, channels):
-    """Peak and RMS in dBFS of S16_LE samples. The RMS is the one of the
+def _levels(data):
+    """Peak and RMS in dBFS of stereo S16_LE samples. The RMS is the one of the
     LOUDEST channel, not of the channels mixed together (a steady signal with
     different levels on the two channels would otherwise pass the CREST_MIN_DB
-    test as if it were audio). Stereo only; other channel counts use the
-    mixed RMS."""
+    test as if it were audio)."""
     if not data:
         return None, None
     peak = audioop.max(data, 2)
-    if channels == 2:
-        rms = max(audioop.rms(audioop.tomono(data, 2, 1, 0), 2),
-                  audioop.rms(audioop.tomono(data, 2, 0, 1), 2))
-    else:
-        rms = audioop.rms(data, 2)
+    rms = max(audioop.rms(audioop.tomono(data, 2, 1, 0), 2),
+              audioop.rms(audioop.tomono(data, 2, 0, 1), 2))
     peak_db = 20.0 * math.log10(peak / 32768) if peak > 0 else -1000.0
     rms_db = 20.0 * math.log10(rms / 32768) if rms > 0 else -1000.0
     return peak_db, rms_db
 
 
 def _probe_input(device):
-    """Runs in a thread (blocks ~PROBE_WINDOW_S). Used for the external input (group A)
+    """Runs in a thread (blocks ~0.5 s). Used for the external input (group A)
     and for the loopback (group B). Opens through plughw, so the rate asked
     below does not need to match what the device actually uses.
     Returns (peak_db, rms_db, None) if the input is free,
@@ -2662,8 +2297,8 @@ def _probe_input(device):
     try:
         pcm = alsaaudio.PCM(
             type=alsaaudio.PCM_CAPTURE, mode=alsaaudio.PCM_NONBLOCK,
-            device=device, channels=PROBE_CHANNELS,
-            rate=PROBE_RATE, format=alsaaudio.PCM_FORMAT_S16_LE,
+            device=device, channels=2,
+            rate=48000, format=alsaaudio.PCM_FORMAT_S16_LE,
             periodsize=4096,
         )
     except Exception as e:
@@ -2671,17 +2306,17 @@ def _probe_input(device):
 
     chunks = []
     try:
-        deadline = time.monotonic() + PROBE_WINDOW_S
+        deadline = time.monotonic() + 0.5
         while time.monotonic() < deadline:
             length, data = pcm.read()
             if length > 0:
                 chunks.append(data)
             else:
-                time.sleep(PROBE_POLL_S)    # PERF: 25 wake-ups / s instead of 100
+                time.sleep(0.04)    # PERF: 25 wake-ups / s instead of 100
     finally:
         pcm.close()
 
-    peak_db, rms_db = _levels(b"".join(chunks), PROBE_CHANNELS)
+    peak_db, rms_db = _levels(b"".join(chunks))
     return peak_db, rms_db, None
 
 
@@ -2698,7 +2333,7 @@ async def monitor_auto_switch():
     global auto_switch_ready
     loop = asyncio.get_running_loop()
 
-    LOOP_S       = AUTO_SWITCH_LOOP_S   # base cycle period; both probes also spend ~PROBE_WINDOW_S probing
+    LOOP_S       = 2        # base cycle period; both probes also spend ~0.5 s probing
     SILENT_TICKS = 2        # consecutive silent cycles (source playing) -> back to _A-
     RETRY_BASE_S = 5.0      # first delay after a failed switch; doubled each failure
     RETRY_MAX_S  = 60.0     # backoff ceiling
@@ -2715,7 +2350,7 @@ async def monitor_auto_switch():
     except Exception as e:
         log.error("[AUTO SWITCH] Cannot read %s: %s", ext_files[0], e)
         return
-    if not isinstance(ext_device, str) or not ext_device:
+    if not ext_device:
         log.error("[AUTO SWITCH] No capture device in %s", ext_files[0])
         return
     # Force plughw on the external input device too, so the probe does not depend
@@ -2724,15 +2359,10 @@ async def monitor_auto_switch():
         ext_device = "plug" + ext_device
     log.info("[AUTO SWITCH] Capture: %s", ext_device)
 
-    if SIGNAL_ON_DB <= SILENCE_RMS_DB:
-        log.warning("[AUTO SWITCH] SIGNAL_ON_DB (%g) is not above SILENCE_RMS_DB (%g): "
-                    "a signal may be detected, then counted as silence",
-                    SIGNAL_ON_DB, SILENCE_RMS_DB)
-
     if not config_files_matching(CONFIG_DIR + "_A-*"):
         log.error("[AUTO SWITCH] No '_A-*' config file found in %s", CONFIG_DIR)
         return
-    log.info("[LOOPBACK] Capture: %s", PROBE_DEVICE_LOOPBACK)
+    log.info("[LOOPBACK] Capture: %s", "plughw:Loopback,1,0")
 
     auto_switch_ready = True
 
@@ -2836,7 +2466,7 @@ async def monitor_auto_switch():
                 # Bluetooth source is playing.
                 ext_hits = 0
                 peak, rms, err = await loop.run_in_executor(
-                    None, _probe_input, PROBE_DEVICE_LOOPBACK)
+                    None, _probe_input, "plughw:Loopback,1,0")
 
                 if err is not None:
                     if repr(err) != last_loop_err:
@@ -2885,7 +2515,7 @@ async def monitor_auto_switch():
 # =====================================================================
 
 
-is_volume_key_held = False      # True from a volume key press until VOLUME_PEEK_S after release
+is_volume_key_held = False      # True from a volume key press until 0.5 s after release
 
 
 def change_volume_from_key(key, current_volume):
@@ -2913,10 +2543,10 @@ def cancel_volume_release():
 
 
 async def _volume_release_coro():
-    """VOLUME_PEEK_S after the release: the volume key is no longer "held", the
+    """0.5 s after the release: the volume key is no longer "held", the
     volume screen is redrawn (a muted state shows "--" again)."""
     global is_volume_key_held
-    await asyncio.sleep(VOLUME_PEEK_S)
+    await asyncio.sleep(0.5)
     is_volume_key_held = False
     if last_displayed == "volume" and not display_is_off and not scroll_active():
         display_volume_info()
@@ -2930,64 +2560,47 @@ def schedule_volume_release():
 
 def handle_arrow_keys(key):
     """Adjust the parameters of the screen currently displayed.
-      tone         : keys depend on the mode (TONE_KEY_MODES):
-                       BT: UP/DOWN = Bass ±1, RIGHT/LEFT = Treble ±1
-                       TL: fixed direction per key (UP = B- T+, DOWN = B+ T-,
-                           RIGHT = B+ T+, LEFT = B- T-); the amplitude of each
-                           gain (1, 0.5 or 0) comes from tl_steps() and depends on
-                           the current gains.
-                     Each gain stops at ±TONE_MAX_DB on its own, the other one
-                     keeps moving until it reaches its limit too.
-                     (no-op if the three tone filters are not ready)
-      tone_select  : DOWN toggles the DSP preset (def / beo), UP toggles the
-                     keys mode (BT / TL); LEFT / RIGHT exit to tone
-      loudness     : UP/DOWN = loudness ±step (Loudness is optional; the keys
-                     do nothing while it is disabled; short ENTER enables /
-                     disables it, see toggle_loudness)
-      any other    : opens the tone screen
+      tone      : UP/DOWN = Bass ±0.5 dB, RIGHT/LEFT = Treble
+                  ±0.5 dB. A gain off the key grid lands on it at the
+                  first press (see tone_step). Each gain stops at ±TONE_MAX_DB
+                  on its own, the other one keeps moving until it reaches its
+                  limit too. (no-op if the three tone filters are not ready)
+      loudness  : UP/DOWN = loudness ±step (Loudness is optional; the keys
+                  do nothing while it is disabled; short ENTER enables /
+                  disables it, see toggle_loudness)
+      any other : opens the tone screen
     """
     up, down = KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN']
 
-    if last_displayed == "tone_select":
-        if key == down:
-            toggle_tone_preset()
-        elif key == up:
-            toggle_tone_mode()
-        else:
-            display_tone_info()
-
-    elif last_displayed == "loudness":
-        loud_filter, loud_param = LOUDNESS_FILTER
+    if last_displayed == "loudness":
+        loud_filter, loud_param = LOUDNESS_FILTER, "reference_level"
         if loudness_state(config_active) and key in (up, down):
             # LEFT / RIGHT do nothing here
             params = config_active["filters"][loud_filter]["parameters"]
-            ref_level = params.get(loud_param, 0) + (
-                LOUDNESS_STEP if key == up else -LOUDNESS_STEP)
-            params[loud_param] = clamp(ref_level, LOUDNESS_MIN, LOUDNESS_MAX)
+            old_level = params.get(loud_param, 0)
+            new_level = clamp(old_level + (LOUDNESS_STEP if key == up else -LOUDNESS_STEP),
+                              LOUDNESS_MIN, LOUDNESS_MAX)
+            params[loud_param] = new_level
             _push_filters((loud_filter,))
+            if new_level != old_level:
+                log.info("[LOUDNESS] level %s", new_level)
             display_loudness_info()
 
     elif last_displayed == "tone":
         if not tone_filters_ready(config_active):
             return
-        bass_p   = config_active["filters"][BASS_FILTER]["parameters"]
-        treble_p = config_active["filters"][TREBLE_FILTER]["parameters"]
-        mode = TONE_KEY_MODES[tone_mode_idx]
-        if mode == "TL":
-            bass_step, treble_step = tl_steps(
-                key,
-                bass_p.get('gain', 0) or 0,
-                treble_p.get('gain', 0) or 0)
-        else:
-            bass_step, treble_step = TONE_ARROWS[mode][key]
+        bass_p, treble_p = tone_gain_params()
+        bass_dir, treble_dir = {up: (1, 0), down: (-1, 0),
+                                KEY_BINDINGS['RIGHT']: (0, 1),
+                                KEY_BINDINGS['LEFT']: (0, -1)}[key]
         # Each gain is limited on its own: when one reaches its limit the other
         # keeps moving until it reaches its own.
         changed = False
-        for params, step in ((bass_p, bass_step), (treble_p, treble_step)):
-            if step == 0:
+        for params, direction in ((bass_p, bass_dir), (treble_p, treble_dir)):
+            if direction == 0:
                 continue
             old = params.get('gain', 0) or 0
-            new = clamp(old + step, -TONE_MAX_DB, TONE_MAX_DB)
+            new = clamp(tone_step(old, direction), -TONE_MAX_DB, TONE_MAX_DB)
             if new != old:
                 params['gain'] = new
                 changed = True
@@ -3002,20 +2615,22 @@ def handle_arrow_keys(key):
 
 def handle_enter_press(screen):
     """Short ENTER press.
-    - volume screen: nothing.
+    - volume screen: opens the tone screen, like the arrow keys (nothing is
+      changed yet).
     - tone screen: bass and treble are ALL set to 0, or ALL restored to their
       previous values if they are already all at 0.
       No-op if the three tone filters are not ready.
-    - tone_select screen: nothing (only UP and DOWN act).
     - loudness screen: enable / disable the loudness (bypass in the pipeline)."""
+    if screen == "volume":
+        display_tone_info()
+        return
     if screen == "loudness":
         toggle_loudness()
         return
     if screen != "tone" or not tone_filters_ready(config_active):
         return
 
-    bass   = config_active["filters"][BASS_FILTER]["parameters"]
-    treble = config_active["filters"][TREBLE_FILTER]["parameters"]
+    bass, treble = tone_gain_params()
     params = {"bass_gain": bass, "treble_gain": treble}
 
     if bass.get('gain', 0) == 0 and treble.get('gain', 0) == 0:
@@ -3157,59 +2772,55 @@ async def remote_events(device):
 
                     if key in VOLUME_KEYS:
                         volume_repeat_count += 1
-                        if volume_repeat_count >= VOLUME_SLOWDOWN[key]:
+                        if volume_repeat_count >= (2 if key == KEY_BINDINGS['VOLUMEUP'] else 1):
                             volume_repeat_count = 0
                             current_volume = change_volume_from_key(key, current_volume)
 
                     elif ENABLE_DISPLAY and key in ARROW_KEYS:
                         arrow_repeat_count += 1
-                        if arrow_repeat_count >= ARROW_REPEAT_EVERY:
+                        if arrow_repeat_count >= 5:
                             arrow_repeat_count = 0
                             handle_arrow_keys(key)
 
                     elif key in (KEY_BINDINGS['PREVIOUSSONG'], KEY_BINDINGS['NEXTSONG']):
                         key_hold_counter += 1
                         current_time = time.monotonic()
-                        if key_hold_counter >= HOLD_SEEK and current_time - last_seek_time >= SEEK_INTERVAL_S:
+                        if key_hold_counter >= 10 and current_time - last_seek_time >= 0.8:
                             if key == KEY_BINDINGS['NEXTSONG']:
-                                cmd = f"time +{SEEK_STEP_FORWARD_S}"
+                                cmd = "time +30"       # seconds per seek, forward
                             else:
-                                cmd = f"time -{SEEK_STEP_BACKWARD_S}"
+                                cmd = "time -10"       # seconds per seek, backward
                             await asyncio.to_thread(send_lms_command, cmd)
                             last_seek_time = current_time
 
                     elif key == KEY_BINDINGS['PLAYPAUSE']:
                         key_hold_counter += 1
-                        if key_hold_counter == HOLD_STOP:
+                        if key_hold_counter == 10:
                             await asyncio.to_thread(send_lms_command, "stop")
 
                     elif key == KEY_BINDINGS['POWER']:
                         key_hold_counter += 1
-                        if ENABLE_AUTO_POWEROFF and key_hold_counter == HOLD_TOGGLE_POWER:
+                        if ENABLE_AUTO_POWEROFF and key_hold_counter == 10:
                             toggle_power()      # scroll_message handles the return to volume
-                        elif key_hold_counter == HOLD_SHUTDOWN:
+                        elif key_hold_counter == 200:
                             shutdown_system()       # saves the settings itself
 
                     elif key == KEY_BINDINGS['HOMEPAGE'] and auto_switch_active():
                         # Real-time measurement: independent of the repeat rate
                         if (not home_toggled
-                                and time.monotonic() - home_press_time >= HOLD_TOGGLE_AUTO_S):
+                                and time.monotonic() - home_press_time >= 1.0):
                             home_toggled = True
                             toggle_auto_switch()
 
                     elif key == KEY_BINDINGS['ENTER']:
                         key_hold_counter += 1
-                        if key_hold_counter == HOLD_SHOW_LOUDNESS:
+                        if key_hold_counter == 15:
                             # ENTER long:
-                            #   volume      -> Loudness
-                            #   tone        -> Tone preset select screen
-                            #   loudness    -> Volume
-                            #   tone_select -> Volume
-                            if enter_display_at_press == "volume":
+                            #   volume or tone -> Loudness
+                            #   loudness       -> Volume
+                            if enter_display_at_press in ("volume", "tone"):
                                 display_loudness_info()
-                            elif enter_display_at_press == "tone":
-                                display_tone_preset_select()
-                            elif enter_display_at_press in ("loudness", "tone_select"):
+                            elif enter_display_at_press == "loudness":
                                 display_volume_info()
 
                 elif attrib.keystate == 0:  # Key released
@@ -3221,21 +2832,21 @@ async def remote_events(device):
                         if not (auto_switch_active() and auto_switch_enabled):
                             await cycle_group()
 
-                    if ENABLE_DISPLAY and key == KEY_BINDINGS['ENTER'] and key_hold_counter < HOLD_SHOW_LOUDNESS:
+                    if ENABLE_DISPLAY and key == KEY_BINDINGS['ENTER'] and key_hold_counter < 15:
                         handle_enter_press(enter_display_at_press)
 
-                    elif key == KEY_BINDINGS['PLAYPAUSE'] and key_hold_counter < HOLD_STOP:
+                    elif key == KEY_BINDINGS['PLAYPAUSE'] and key_hold_counter < 10:
                         await asyncio.to_thread(send_lms_command, "pause")
 
                     elif key in (KEY_BINDINGS['PREVIOUSSONG'], KEY_BINDINGS['NEXTSONG']) \
-                            and key_hold_counter < HOLD_SEEK:
+                            and key_hold_counter < 10:
                         await asyncio.to_thread(
                             send_lms_command,
                             "playlist index -1" if key == KEY_BINDINGS['PREVIOUSSONG']
                             else "playlist index +1")
 
                     elif key in VOLUME_KEYS:
-                        schedule_volume_release()   # flag cleared + redraw after VOLUME_PEEK_S
+                        schedule_volume_release()   # flag cleared + redraw after 0.5 s
 
                     key_hold_counter = 0
                     last_seek_time = 0
@@ -3271,43 +2882,38 @@ def get_tone_gains():
     ready (same guard as the arrow keys)."""
     if not tone_filters_ready(config_active):
         return None
-    filters = config_active["filters"]
-    return (filters[BASS_FILTER]["parameters"].get("gain", 0) or 0,
-            filters[TREBLE_FILTER]["parameters"].get("gain", 0) or 0)
+    bass_p, treble_p = tone_gain_params()
+    return (bass_p.get("gain", 0) or 0, treble_p.get("gain", 0) or 0)
 
 
 def set_tone_gains(bass, treble):
     """Set both tone gains directly. Same path as the arrow keys on the tone
-    screen: limit to ±TONE_MAX_DB, apply_tone_processing() (derives freq / Q /
+    screen: round to the 0.25 dB grid (STEP_DB in tone_circle.html),
+    apply_tone_processing() (derives freq / Q /
     compensation and pushes only the tone filters), then refresh the display.
+    The gains must already be finite and within ±TONE_MAX_DB (see _clean_gains).
     Returns False if the tone filters are not available in the active config."""
     touch_activity()        # a command from the page counts like a key press
     if not tone_filters_ready(config_active):
         return False
 
-    bass = clamp(float(bass), -TONE_MAX_DB, TONE_MAX_DB)
-    treble = clamp(float(treble), -TONE_MAX_DB, TONE_MAX_DB)
-    bass_p = config_active["filters"][BASS_FILTER]["parameters"]
-    treble_p = config_active["filters"][TREBLE_FILTER]["parameters"]
+    bass = round(bass / 0.25) * 0.25
+    treble = round(treble / 0.25) * 0.25
+    bass_p, treble_p = tone_gain_params()
 
     if (bass_p.get("gain", 0) or 0) != bass or (treble_p.get("gain", 0) or 0) != treble:
         bass_p["gain"] = bass
         treble_p["gain"] = treble
         apply_tone_processing()
 
-    # Show the tone screen, like the arrow keys. A scrolling message is left alone.
-    if ENABLE_DISPLAY and not scroll_active():
-        if display_is_off:
-            display_volume_info()       # wake the display first
-        display_tone_info()
+    show_screen(display_tone_info)      # like the arrow keys
     return True
 
 
 def get_loudness_status():
     """Return current loudness state for GET /api/loudness."""
-    cfg = config_active if isinstance(config_active, dict) else {}
-    state = loudness_state(cfg)
-    ref = loudness_ref(cfg)
+    state = loudness_state(config_active)
+    ref = loudness_ref(config_active)
     default_level = clamp(
         round(((LOUDNESS_MIN + LOUDNESS_MAX) / 2) / LOUDNESS_STEP) * LOUDNESS_STEP,
         LOUDNESS_MIN,
@@ -3315,8 +2921,8 @@ def get_loudness_status():
     )
     return {
         "ready": state is not None,
-        "switchable": loudness_switchable(cfg) if state is not None else False,
-        "enabled": bool(state) if state is not None else False,
+        "switchable": loudness_switchable(config_active),
+        "enabled": bool(state),
         "level": ref if ref is not None else default_level,
         "min": LOUDNESS_MIN,
         "max": LOUDNESS_MAX,
@@ -3327,10 +2933,10 @@ def get_loudness_status():
 def set_loudness_api(enabled=None, level=None):
     """Apply loudness enabled state and/or reference level from the web API."""
     touch_activity()
-    if not isinstance(config_active, dict) or loudness_state(config_active) is None:
+    if loudness_state(config_active) is None:
         return False, "loudness filter is not available in the active config"
 
-    filt_cfg = (config_active.get("filters") or {}).get(LOUDNESS_FILTER[0])
+    loud_p = filter_params(config_active.get("filters"), LOUDNESS_FILTER)
     old_level = loudness_ref(config_active)
     old_state = loudness_state(config_active)
     level_changed = False
@@ -3344,10 +2950,9 @@ def set_loudness_api(enabled=None, level=None):
         if not math.isfinite(lvl):
             return False, "invalid level"
         lvl = clamp(round(lvl / LOUDNESS_STEP) * LOUDNESS_STEP, LOUDNESS_MIN, LOUDNESS_MAX)
-        if isinstance(filt_cfg, dict) and isinstance(filt_cfg.get("parameters"), dict):
-            if filt_cfg["parameters"].get(LOUDNESS_FILTER[1]) != lvl:
-                filt_cfg["parameters"][LOUDNESS_FILTER[1]] = lvl
-                level_changed = True
+        if loud_p.get("reference_level") != lvl:
+            loud_p["reference_level"] = lvl
+            level_changed = True
 
     if enabled is not None:
         if not isinstance(enabled, bool):
@@ -3362,22 +2967,23 @@ def set_loudness_api(enabled=None, level=None):
 
     try:
         if level_changed:
-            _push_filters((LOUDNESS_FILTER[0],))
+            _push_filters((LOUDNESS_FILTER,))
         if state_changed:
             _push_pipeline()
     except Exception as e:
-        if level_changed and isinstance(filt_cfg, dict) and isinstance(filt_cfg.get("parameters"), dict):
-            filt_cfg["parameters"][LOUDNESS_FILTER[1]] = old_level
-        if state_changed and old_state is not None:
+        if level_changed:
+            loud_p["reference_level"] = old_level
+        if state_changed:
             set_loudness_enabled(config_active, old_state)
         return False, str(e)
 
+    if level_changed:
+        log.info("[LOUDNESS] level %s", lvl)
+    if state_changed:
+        log.info("[LOUDNESS] %s", "ON" if enabled else "OFF")
     save_audio_settings(config_active)
 
-    if ENABLE_DISPLAY and not scroll_active():
-        if display_is_off:
-            display_volume_info()
-        display_loudness_info()
+    show_screen(display_loudness_info)
     return True, None
 
 def active_tone_preset():
@@ -3386,16 +2992,15 @@ def active_tone_preset():
     that share the same values: the answer always follows the real gains, so a
     change made with the remote or with the circle never leaves a stale preset
     highlighted in the page."""
-    stored = settings.get("tone_active")
+    stored = settings["tone_active"]
     gains = get_tone_gains()
     if gains is None:
         return stored               # tone filters not ready: nothing to compare
-    presets = settings.get("tone_presets", {})
+    presets = settings["tone_presets"]
 
     def same(name):
-        item = presets.get(name)
-        return (isinstance(item, dict)
-                and abs(item["bass"] - gains[0]) < 0.01
+        item = presets[name]
+        return (abs(item["bass"] - gains[0]) < 0.01
                 and abs(item["treble"] - gains[1]) < 0.01)
 
     if stored in presets and same(stored):
@@ -3405,14 +3010,6 @@ def active_tone_preset():
 
 def _json_reply(status, obj):
     return status, "application/json", json.dumps(obj).encode("utf-8")
-
-
-def _parse_tone_body(body):
-    data = json.loads(body.decode("utf-8"))
-    bass, treble = float(data["bass"]), float(data["treble"])
-    if not (math.isfinite(bass) and math.isfinite(treble)):
-        raise ValueError("not finite")
-    return bass, treble
 
 
 async def _web_route(method, path, body):
@@ -3430,13 +3027,13 @@ async def _web_route(method, path, body):
 
     if path == "/api/tone-presets":
         if method == "GET":
-            return _json_reply(200, {"presets": settings.get("tone_presets", {}),
+            return _json_reply(200, {"presets": settings["tone_presets"],
                                      "active": active_tone_preset()})
         if method == "POST":
             try:
                 data = json.loads(body.decode("utf-8"))
                 action = data.get("action")
-                presets = settings.setdefault("tone_presets", {})
+                presets = settings["tone_presets"]
                 if action == "select":
                     name = data.get("name")
                     if name not in presets:
@@ -3461,13 +3058,10 @@ async def _web_route(method, path, body):
                     name = data.get("name")
                     if name not in presets:
                         return _json_reply(404, {"ok": False, "error": "preset not found"})
-                    bass, treble = float(data["bass"]), float(data["treble"])
-                    if not (math.isfinite(bass) and math.isfinite(treble)):
+                    gains = _clean_gains(data)
+                    if gains is None:
                         return _json_reply(400, {"ok": False, "error": "invalid tone values"})
-                    presets[name] = {
-                        "bass": round(clamp(bass, -TONE_MAX_DB, TONE_MAX_DB), 2),
-                        "treble": round(clamp(treble, -TONE_MAX_DB, TONE_MAX_DB), 2),
-                    }
+                    presets[name] = {k: round(v, 2) for k, v in gains.items()}
                     settings["tone_active"] = name
                 elif action == "rename":
                     old_name = data.get("old_name")
@@ -3479,7 +3073,7 @@ async def _web_route(method, path, body):
                     if name != old_name and name in presets:
                         return _json_reply(409, {"ok": False, "error": "that preset already exists"})
                     presets[name] = presets.pop(old_name)
-                    if settings.get("tone_active") == old_name:
+                    if settings["tone_active"] == old_name:
                         settings["tone_active"] = name
                 elif action == "delete":
                     name = data.get("name")
@@ -3488,7 +3082,7 @@ async def _web_route(method, path, body):
                     if name not in presets:
                         return _json_reply(404, {"ok": False, "error": "preset not found"})
                     del presets[name]
-                    if settings.get("tone_active") == name:
+                    if settings["tone_active"] == name:
                         settings["tone_active"] = "Neutral"
                         set_tone_gains(0, 0)
                 else:
@@ -3507,10 +3101,12 @@ async def _web_route(method, path, body):
                                      "treble": gains[1] if gains else 0})
         if method == "POST":
             try:
-                bass, treble = _parse_tone_body(body)
-            except (ValueError, KeyError, TypeError):
+                gains = _clean_gains(json.loads(body.decode("utf-8")))
+            except ValueError:
+                gains = None
+            if gains is None:
                 return _json_reply(400, {"ok": False, "error": "expected {\"bass\": dB, \"treble\": dB}"})
-            if not set_tone_gains(bass, treble):
+            if not set_tone_gains(gains["bass"], gains["treble"]):
                 return _json_reply(409, {"ok": False,
                                          "error": "tone filters are not available in the active config"})
             gains = get_tone_gains()
@@ -3524,7 +3120,7 @@ async def _web_route(method, path, body):
                 data = json.loads(body.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("not an object")
-            except (ValueError, TypeError, UnicodeDecodeError):
+            except (ValueError, TypeError):
                 return _json_reply(400, {"ok": False, "error": "invalid JSON body"})
             ok, err = set_loudness_api(
                 enabled=data.get("enabled") if "enabled" in data else None,
@@ -3604,7 +3200,7 @@ adc_value_init = 1500   # fallback if the sensor is absent (or the display is di
 
 if ENABLE_DISPLAY:
     try:
-        ser = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1)
+        ser = serial.Serial("/dev/serial0", 115200, timeout=1)
         try:
             adc_value_init = int(ser.readline().decode().strip())
         except ValueError:
@@ -3629,8 +3225,8 @@ while True:
         break
     except Exception as e:
         log.warning("CamillaDSP not reachable (%s), waiting %g s",
-                    e, CDSP_RECONNECT_DELAY_S)
-        time.sleep(CDSP_RECONNECT_DELAY_S)
+                    e, 2.0)
+        time.sleep(2.0)
 
 config_active = cdsp.config.active() or {}
 
@@ -3649,8 +3245,6 @@ clear_display()
 tm.brightness(BRIGHTNESS_LEVELS[last_level])
 settings = load_settings()
 load_prev_values()
-tone_preset_idx = settings["tone_preset_idx"]   # resume on the last preset used
-tone_mode_idx = settings["tone_mode_idx"]       # and on the last keys mode used
 if TONE_ACTIVE:
     init_tone()
 
@@ -3704,8 +3298,7 @@ async def main():
         spawn("display", display_manager_loop)
         spawn("adc", adc_reader_loop)
         spawn("blink", blink_loop)
-        if ENABLE_CLOCK:
-            spawn("clock", clock_loop)
+        spawn("clock", clock_loop)
     if ENABLE_DISPLAY or ENABLE_REMOTE or ENABLE_AUTO_SWITCH or ENABLE_EXT_RELAY or ENABLE_WEB:
         # Redraws and resyncs config_active after an external change (also
         # keeps the EXT relay in step with an external config change)

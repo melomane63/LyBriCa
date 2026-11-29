@@ -278,7 +278,7 @@ KEY_BINDINGS = {
 #   "def" : 110 Hz / 3500 Hz, Q 0.7 / 0.7  (only Q morphs along the path)
 #   "alt" :  85 Hz / 6500 Hz, Q 0.9 / 0.7  (frequencies and Q both morph)
 
-TONE_PROFILE = "alt"
+TONE_PROFILE = "def"
 
 TILT_BASS_FREQ   = 110.0
 TILT_TREBLE_FREQ = 3500.0
@@ -2089,6 +2089,14 @@ def show_screen(draw):
         draw()
 
 
+def return_to_volume_screen():
+    """The web page was closed: leave the tone / loudness screen it was
+    driving. Anything else on the display (volume, clock, message) is left alone."""
+    if (ENABLE_DISPLAY and last_displayed in ("tone", "loudness")
+            and not display_is_off and not scroll_active()):
+        display_volume_info()
+
+
 def display_loudness_info():
     global last_displayed
     p = get_all_tone_params()
@@ -3024,6 +3032,11 @@ async def _web_route(method, path, body):
 
     if method == "GET" and path == "/api/player":
         return _json_reply(200, {"mac": player_id()})
+
+    if method == "POST" and path == "/api/close":
+        # Sent by the page when its window is closed (pagehide)
+        return_to_volume_screen()
+        return _json_reply(200, {"ok": True})
 
     if path == "/api/tone-presets":
         if method == "GET":

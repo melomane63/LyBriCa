@@ -70,7 +70,14 @@
   #loudness { display:flex; align-items:center; gap:10px; margin-top:10px; padding-top:18px; border-top:1px solid var(--line); }
   .loud-toggle { display:inline-flex; align-items:center; gap:6px; font-size:.82rem; font-weight:500; cursor:pointer; white-space:nowrap; user-select:none; }
   .loud-toggle input { width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; }
-  #loud-slider { flex:1; min-width:72px; accent-color:var(--accent); cursor:pointer; }
+
+  #loud-slider { flex:1; min-width:72px; height:2px; accent-color:var(--accent); cursor:pointer; -webkit-appearance:none; appearance:none; background:transparent; }
+  #loud-slider::-webkit-slider-runnable-track { height:2px; border-radius:1px; background:linear-gradient(to right, var(--accent) 0%, var(--accent) var(--loud-pct, 50%), var(--line) var(--loud-pct, 50%), var(--line) 100%); }
+  #loud-slider::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:14px; height:14px; margin-top:-6px; border-radius:50%; background:var(--accent); border:0; }
+  #loud-slider::-moz-range-track { height:2px; border-radius:1px; background:var(--line); }
+  #loud-slider::-moz-range-progress { height:2px; border-radius:1px; background:var(--accent); }
+  #loud-slider::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:var(--accent); border:0; }
+
   #loud-val { min-width:54px; text-align:right; font-size:.8rem; color:var(--mut); font-variant-numeric:tabular-nums; }
   @media(max-width:560px) { #main { align-items:flex-start; padding:16px 44px max(16px,env(safe-area-inset-bottom)); } #layout { grid-template-columns:1fr; gap:22px; width:min(100%,450px); } #control { width:min(97.5vw,52.5vh,450px); } #panel { gap:8px; } #presets { display:grid; grid-template-columns:1fr 1fr; gap:2px; } .actions { justify-content:center; } }
   @media(prefers-reduced-motion:reduce) { #area,.lbl,#dot { transition:none; } }
@@ -293,6 +300,10 @@ function renderLoudness() {
   loudBoxEl.style.opacity = loudReady ? "1" : ".45";
   loudValEl.style.opacity = loudEnabled ? "1" : ".5";
   loudValEl.textContent = fmtDb(loudLevel);
+  const pct = loudMax > loudMin
+    ? ((loudLevel - loudMin) / (loudMax - loudMin)) * 100
+    : 0;
+  loudSliderEl.style.setProperty("--loud-pct", pct.toFixed(2) + "%");
 }
 
 function sendLoudness() {

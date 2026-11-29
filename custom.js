@@ -248,7 +248,7 @@
 
         button.innerHTML =
             '<span class="v-btn__content">' +
-            '<i class="v-icon material-icons">tune</i>' +
+            '<i class="v-icon material-icons">equalizer</i>' +
             '</span>';
 
         button.addEventListener("click", toggleLybrica);

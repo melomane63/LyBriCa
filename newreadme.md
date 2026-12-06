@@ -1,6 +1,6 @@
 # LyBriCa
 
-**Tone circle, LMS volume bridge, remote, display and automatic source switching for piCorePlayer + CamillaDSP.**
+**Tone circle CamillaDSP and volume bridge with LMS , bluetooth remote, display , power trigger management and automatic source switching for piCorePlayer + CamillaDSP.**
 
 LyBriCa is a single Python daemon (`lybrica.py`) that runs next to CamillaDSP 5 on a Raspberry Pi running piCorePlayer (Debian is also supported). It turns a Squeezelite / CamillaDSP streamer into a complete hi-fi preamp: a web tone control, a two-way volume bridge with Logitech Media Server, a remote control, a 6-digit display, automatic switching between streamer and external input, and power management.
 

@@ -12,9 +12,9 @@ Every feature is a block that can be switched on or off at the top of the script
 
 ## 1. Tone circle (web interface)
 
-A web page served by LyBriCa itself (port `5010`, inside the same asyncio loop as everything else) lets you set Bass and Treble with a single circular control, and also drives the loudness.
+A web page served by LyBriCa itself lets you set Bass and Treble with a single circular control, and also drives the loudness.
 
-Open it at `http://<address of the Pi>:5010/`, or from the button that the installer adds to Material Skin (`custom.js`).
+Open it at `http://<address of the Pi>:5010/`, or from the button that the installer adds to Material Skin.
 <img width="1201" height="877" alt="image" src="https://github.com/user-attachments/assets/bd69a93f-1c4e-4fa4-9766-a39017949d27" />
 
 ### How it works

@@ -27,6 +27,9 @@ You move one point on a circle. Its position gives two gains, **Bass** and **Tre
 | **East / West** (bass = treble) | Classic *shelving* tone control (frequencies and Q of the chosen profile). The filters add up to a global boost or cut, fully compensated. |
 | **In between** | Smooth logarithmic interpolation of frequencies and Q according to the angular distance to the N/S axis. |
 
+<img width="1900" height="650" alt="image" src="https://github.com/user-attachments/assets/a56270eb-d878-4814-9158-e11d245cf588" />
+
+
 The gain compensation (`L_Compensation`) is `-0.25 × (bass + treble)`: zero on the N/S axis, full on the E/W axis, so the perceived loudness stays roughly constant.
 
 Two profiles are available (`TONE_PROFILE` in the script, restart required):

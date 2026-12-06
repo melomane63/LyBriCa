@@ -101,10 +101,10 @@ Reads a Bluetooth LE HID remote (name `pCP BLE HID Keyboard` on piCorePlayer, `H
 | Play/Pause | Pause (short) / stop (long), LMS |
 | Previous / Next | Previous / next track (short), rewind / fast-forward (long) |
 | Up / Down | Tone screen: Bass ±0.5 dB. Loudness screen: level ±5 dB |
-| Left / Right | Tone screen: Treble ∓/± 0.5 dB |
+| Left / Right | Tone screen: Treble −/+ 0.5 dB |
 | Enter | Short: volume → tone screen; tone: reset / restore; loudness: enable / disable. Long: volume or tone → loudness, loudness → volume |
 | Back | Cycle through the configs of the active group |
-| Homepage | Cycle groups; long press (1 s) enables / disables the automatism |
+| Homepage | Short: cycle groups (only while the automatism is off). Long (1 s): enable / disable the automatism |
 | Power | Long: toggle the power relay. Very long: shut the Pi down |
 
 With the optional ESP32-C3 board (see [section 4](#4-esp32-c3-power-button-optional-hardware)), any key of the same remote also wakes the Pi when it is off.
@@ -130,11 +130,11 @@ The detection uses a level threshold (`SIGNAL_ON_DB`) and a crest-factor test, s
 
 ### Power management
 
-- A relay on `POWER_GPIO` (default 4) is cut after `POWER_OFF_DELAY` minutes of silence with no key press, and comes back when sound returns.
-- The Pi shuts down after `HALT_DELAY` hours (default 48) of continuous silence.
-- A second relay on `EXT_RELAY_GPIO` (default 12) follows group B: active as long as a `_B-*` config is active.
+- The power relay on `POWER_GPIO` (default 4, it feeds the amplifier) is cut after `POWER_OFF_DELAY` minutes of silence with no key press, and comes back when sound returns. The Power key (long press) forces it off or re-arms the automatic mode.
+- The Pi shuts down (`sudo poweroff`) after `HALT_DELAY` hours (default 48) of continuous silence. Key presses do not delay this.
+- `EXT_RELAY_GPIO` (default 12) is the input of an optocoupler relay board that follows group B: the pin is pulled to ground (relay active) as long as a `_B-*` config is active, and left in high impedance otherwise. To avoid a pulse while the Pi boots, add `gpio=12=ip,np` to `config.txt`.
 
-Note: this relay (`POWER_GPIO`) cuts the **amplifier**. The relay of the optional ESP32-C3 board (section 4) is a different one: it powers the **Pi** itself.
+Not to be confused with the relay of the optional ESP32-C3 board (section 4), which powers the Pi itself.
 
 ### Robustness
 
@@ -206,7 +206,7 @@ If no remote has been paired yet, the ESP32 still works: the physical button con
 
 ### Light sensor over serial
 
-Every 200 ms the ESP32 averages 20 ADC readings, smooths them with an exponential filter (alpha = 0.2) and sends the result as a line of text (for example `2315`, range 0-4095) on GPIO21. The Pi reads it on its serial port, and LyBriCa maps it to the display brightness. Wire GPIO21 to the Pi RX pin.
+Every 200 ms the ESP32 averages 20 ADC readings, smooths them with an exponential filter (alpha = 0.2) and sends the result as a line of text (for example `2315`, range 0-4095) on GPIO21. The Pi reads it on `/dev/serial0` (115200 baud), and LyBriCa maps it to the display brightness. Wire GPIO21 to the Pi RX pin. Without a sensor, LyBriCa keeps a fixed brightness.
 
 ### Building the firmware
 
@@ -249,7 +249,7 @@ Logs: `/home/tc/lybrica.log` and `/home/tc/pcp_startup.log`.
 
 ## Hardware used
 
-Raspberry Pi, a DAC, optional external input capture card, TM1637 6-digit display on GPIO 23 / 24, a BLE HID remote, and optionally a power relay (GPIO 4), an external-input relay (GPIO 12) and an ESP32-C3 board (see [section 4](#4-esp32-c3-power-button-optional-hardware)) that provides the power button, the Pi power relay and the ambient light sensor (LDR) read over the serial port.
+Raspberry Pi, a DAC, optional external input capture card, TM1637 6-digit display on GPIO 23 / 24, a BLE HID remote, an ambient light sensor read on the serial port (`/dev/serial0`, 115200 baud), and optionally a power relay on GPIO 4, an optocoupler relay board on GPIO 12 that follows group B, and the ESP32-C3 power button (see [section 4](#4-esp32-c3-power-button-optional-hardware)), whose LDR provides the ambient light value.
 
 ## Configuration
 

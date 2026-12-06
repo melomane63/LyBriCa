@@ -68,8 +68,10 @@ CamillaDSP does the volume, Logitech Media Server (LMS) shows it. The bridge kee
 - The player is detected automatically (MAC of the default network interface, as Squeezelite announces it). Set `LMS_PLAYER_MANUAL` if auto-detection picks the wrong interface.
 - At startup **CamillaDSP wins**: its volume and mute are pushed to LMS.
 - Reads the values published by a single CamillaDSP poller (no extra queries) and ignores readings that started before the bridge's own last write, so a stale reading can never undo a change that just arrived from LMS.
-- 
-### Requirements : set in player volume fixed 100%, in material skin autorise volume for fixed players
+
+### Requirements
+
+Set the player volume to **fixed 100%**, and in Material Skin allow volume control for fixed-volume players.
 
 Inspired by [mbrennwa/camilla_LMS_volume_sync](https://github.com/mbrennwa/camilla_LMS_volume_sync).
 
@@ -105,9 +107,11 @@ Reads a Bluetooth LE HID remote (name `pCP BLE HID Keyboard` on piCorePlayer, `H
 | Homepage | Cycle groups; long press (1 s) enables / disables the automatism |
 | Power | Long: toggle the power relay. Very long: shut the Pi down |
 
+With the optional ESP32-C3 board (see [section 4](#4-esp32-c3-power-button-optional-hardware)), any key of the same remote also wakes the Pi when it is off.
+
 ### Display (TM1637 + ambient light sensor)
 
-6-digit display showing the config label and the volume (with a half-dB dot). Indicators: blinking dot for manual mode, blinking dot when the relay is forced off, blinking label when the config was chosen outside LyBriCa. Brightness follows an ambient light sensor read over the serial port. Tone screen (`B 2+-1 T` style), loudness screen, scrolling messages (`POWER SAVE`, `CONF AUTO`...). After silence the display shows the time (`HHh MM`); any key press brings the volume screen back. Set the system time zone in the pCP web interface.
+6-digit display showing the config label and the volume (with a half-dB dot). Indicators: blinking dot for manual mode, blinking dot when the relay is forced off, blinking label when the config was chosen outside LyBriCa. Brightness follows an ambient light sensor (LDR on the ESP32-C3, sent over the serial port, see [section 4](#4-esp32-c3-power-button-optional-hardware)). Tone screen (`B 2+-1 T` style), loudness screen, scrolling messages (`POWER SAVE`, `CONF AUTO`...). After silence the display shows the time (`HHh MM`); any key press brings the volume screen back. Set the system time zone in the pCP web interface.
 
 ### Config groups and automatic source switching
 
@@ -130,12 +134,88 @@ The detection uses a level threshold (`SIGNAL_ON_DB`) and a crest-factor test, s
 - The Pi shuts down after `HALT_DELAY` hours (default 48) of continuous silence.
 - A second relay on `EXT_RELAY_GPIO` (default 12) follows group B: active as long as a `_B-*` config is active.
 
+Note: this relay (`POWER_GPIO`) cuts the **amplifier**. The relay of the optional ESP32-C3 board (section 4) is a different one: it powers the **Pi** itself.
+
 ### Robustness
 
 - Waits for CamillaDSP at boot and reconnects (re-applying saved settings) if it restarts.
 - Each task is supervised and restarted on crash.
 - External config changes (CamillaGUI) are detected and respected.
 - `settings.json` is written atomically.
+
+---
+
+## 4. ESP32-C3 power button (optional hardware)
+
+A small ESP32-C3 stays powered all the time and acts as the "standby brain" of the system. It turns the Raspberry Pi on and off, and forwards the ambient light level to LyBriCa. The firmware is written with ESP-IDF, based on Espressif's `esp_hid_host` example.
+
+### What it does
+
+- **Wakes the Pi from the BLE remote.** The ESP32 connects to the same BLE HID remote as the Pi. While the Pi is off, **any key** on the remote closes the power relay (GPIO5) and the Pi boots.
+- **Wakes the Pi from a physical button** (GPIO7) with the same effect.
+- **Hands the remote over to the Pi.** Once the relay is closed, the ESP32 shuts its Bluetooth controller down, because a BLE remote can only be connected to one host. The Pi then takes over the remote.
+- **Requests a clean shutdown.** While the Pi is on, a press of the button raises GPIO10, which the Pi sees as a shutdown request (handled by `shutdown-monitor.tcz`).
+- **Cuts the power after the shutdown.** The ESP32 watches a "power good" signal from the Pi on GPIO6. When the Pi has really stopped, the relay is opened and the ESP32 returns to standby, ready to wake the Pi again.
+- **Sends the ambient light** (LDR on GPIO0) over a serial line to the Pi, used by the display to adjust its brightness.
+
+### Pins
+
+| ESP32-C3 pin | Direction | Function |
+|---|---|---|
+| GPIO0 | analog in | LDR (ambient light), 12 bit, 0-3.3 V range |
+| GPIO5 | out | Relay that powers the Pi |
+| GPIO6 | in (pull-down) | "Power good" from the Pi: high = Pi running, low = Pi off |
+| GPIO7 | in (pull-up) | Push button to ground (active low) |
+| GPIO8 | out | Status LED (inverted logic: low = on) |
+| GPIO10 | out | Shutdown request to the Pi (high = request) |
+| GPIO21 | UART TX | Light level to the Pi (115200 baud, 8N1) |
+
+All signals are 3.3 V logic. The ESP32 and the Pi must share a common ground.
+
+### First pairing of the remote
+
+1. Put the remote in advertising / pairing mode and **keep it very close** to the ESP32.
+2. Reset or power-cycle the ESP32 **while holding the button** (GPIO7).
+3. The ESP32 scans BLE for 5 seconds and keeps the device with the strongest signal (at least -80 dBm).
+4. Its address is stored in flash (NVS, key `target_mac`) and the ESP32 restarts by itself.
+5. Release the button. From now on the ESP32 reconnects to this remote automatically.
+
+Because the strongest advertiser wins, keep other BLE devices away during pairing. To pair another remote, repeat the procedure.
+
+### Normal operation
+
+| Step | What happens |
+|---|---|
+| Standby | Relay open, ESP32 connected to the remote (LED on). If the link drops, it retries every 5 s (LED off). |
+| Wake-up | Any remote key or the button closes the relay. Bluetooth is switched off on the ESP32. |
+| Boot of the Pi | GPIO6 is ignored until it has stayed high for about 1 s. A low level during boot therefore never cuts the relay. |
+| Running | Press the button again: GPIO10 goes high and the Pi shuts down cleanly. |
+| Power off | If GPIO6 stays low for about 10 s (20 x 500 ms) after having been high, the relay opens, then the ESP32 restarts into standby. |
+
+### Status LED
+
+| LED | Meaning |
+|---|---|
+| On, steady | BLE remote connected |
+| Off | Remote not connected, or Pi powered (Bluetooth off) |
+| Short flash every 2 s | No remote stored in flash: degraded mode (see below) |
+
+### Degraded mode
+
+If no remote has been paired yet, the ESP32 still works: the physical button controls the relay and the shutdown request, only the wake-up by remote is missing.
+
+### Light sensor over serial
+
+Every 200 ms the ESP32 averages 20 ADC readings, smooths them with an exponential filter (alpha = 0.2) and sends the result as a line of text (for example `2315`, range 0-4095) on GPIO21. The Pi reads it on its serial port, and LyBriCa maps it to the display brightness. Wire GPIO21 to the Pi RX pin.
+
+### Building the firmware
+
+Requirements: ESP-IDF with the `esp_hid` component (`esp_hidh`, `esp_hid_gap`), target `esp32c3`, BLE enabled in `menuconfig`.
+
+```sh
+idf.py set-target esp32c3
+idf.py build flash monitor
+```
 
 ---
 
@@ -151,7 +231,7 @@ An interactive menu offers three independent phases, or all of them in order:
 
 1. **CamillaDSP 5 + CamillaGUI**: installs the `CDSPpiCore.tcz` extension, writes `_A-loopback.yml` and `_B-External.yml`, configures Squeezelite for the loopback (web interface on port 5005).
 2. **LyBriCa**: installs `lybrica.tcz`, patches the BLE HID bridge of `pcp-bt.tcz`, installs the Material Skin `custom.js` and the tone circle page, and registers the launcher as `USER_COMMAND_2`.
-3. **ESP32C3 power button** (optional hardware): `config.txt` GPIO lines and `shutdown-monitor.tcz`.
+3. **ESP32C3 power button** (optional hardware, see [section 4](#4-esp32-c3-power-button-optional-hardware)): `config.txt` GPIO lines and `shutdown-monitor.tcz`.
 
 Reboot at the end: `pcp reboot`.
 
@@ -169,7 +249,7 @@ Logs: `/home/tc/lybrica.log` and `/home/tc/pcp_startup.log`.
 
 ## Hardware used
 
-Raspberry Pi, a DAC, optional external input capture card, TM1637 6-digit display on GPIO 23 / 24, an ambient light sensor on the serial port, a BLE HID remote, and optionally a power relay (GPIO 4), an external-input relay (GPIO 12) and an ESP32C3 power button.
+Raspberry Pi, a DAC, optional external input capture card, TM1637 6-digit display on GPIO 23 / 24, a BLE HID remote, and optionally a power relay (GPIO 4), an external-input relay (GPIO 12) and an ESP32-C3 board (see [section 4](#4-esp32-c3-power-button-optional-hardware)) that provides the power button, the Pi power relay and the ambient light sensor (LDR) read over the serial port.
 
 ## Configuration
 
@@ -183,3 +263,4 @@ Copyright (c) 2026 Domenico GUERRA.
 - The installer is adapted from [piCoreCDSP](https://github.com/JWahle/piCoreCDSP), Copyright (c) 2023 Johannes Wahle, MIT License.
 - The volume bridge is inspired by [camilla_LMS_volume_sync](https://github.com/mbrennwa/camilla_LMS_volume_sync).
 - Built on [CamillaDSP](https://github.com/HEnquist/camilladsp) by Henrik Enquist.
+- The ESP32-C3 firmware is based on the `esp_hid_host` example of ESP-IDF, Copyright (c) 2021 Espressif Systems (Shanghai) CO LTD, Unlicense OR CC0-1.0.

@@ -66,7 +66,6 @@ CamillaDSP does the volume, Logitech Media Server (LMS) shows it. The bridge kee
 
 - Talks to the LMS CLI (`127.0.0.1:9090`) with asyncio streams, using `listen 1` to receive notifications.
 - The player is detected automatically (MAC of the default network interface, as Squeezelite announces it). Set `LMS_PLAYER_MANUAL` if auto-detection picks the wrong interface.
-- At startup **CamillaDSP wins**: its volume and mute are pushed to LMS.
 - Reads the values published by a single CamillaDSP poller (no extra queries) and ignores readings that started before the bridge's own last write, so a stale reading can never undo a change that just arrived from LMS.
 
 ### Requirements

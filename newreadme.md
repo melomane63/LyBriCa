@@ -49,20 +49,8 @@ The page also controls the loudness filter: enable / disable (the pipeline step 
 
 ### Per-config memory
 
-Tone and loudness are saved per CamillaDSP config in `settings.json` and restored when the config is selected again. Inside a group the values follow you from config to config; they are never copied between groups. A config chosen outside LyBriCa (CamillaGUI, another client) is left alone.
+Tone and loudness are saved per CamillaDSP group config in `settings.json` and restored when the config is selected again. Inside a group the values follow you from config to config; they are never copied between groups. A config chosen outside LyBriCa (CamillaGUI, another client) is left alone.
 
-### HTTP API
-
-| Method | Path | Body | Purpose |
-|---|---|---|---|
-| GET | `/api/tone` | | `{ready, bass, treble}` |
-| POST | `/api/tone` | `{"bass": dB, "treble": dB}` | Set both gains |
-| GET | `/api/tone-presets` | | Presets and active one |
-| POST | `/api/tone-presets` | `{"action": "select\|save\|update\|rename\|delete", ...}` | Manage presets |
-| GET | `/api/loudness` | | Loudness state, level, range |
-| POST | `/api/loudness` | `{"enabled": bool, "level": dB}` | Set loudness |
-| GET | `/api/player` | | LMS player MAC |
-| POST | `/api/close` | | The page was closed: display returns to the volume screen |
 
 ### Requirements in the CamillaDSP config
 

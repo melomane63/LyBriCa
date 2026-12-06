@@ -80,9 +80,8 @@ CamillaDSP does the volume, Logitech Media Server (LMS) shows it. The bridge kee
 - The player is detected automatically (MAC of the default network interface, as Squeezelite announces it). Set `LMS_PLAYER_MANUAL` if auto-detection picks the wrong interface.
 - At startup **CamillaDSP wins**: its volume and mute are pushed to LMS.
 - Reads the values published by a single CamillaDSP poller (no extra queries) and ignores readings that started before the bridge's own last write, so a stale reading can never undo a change that just arrived from LMS.
-- A CamillaDSP change is forwarded only when seen on two consecutive readings (debounce).
-- After an unmute, LMS may announce a wrong volume (the +/- keys restart from 0 or 5 %): during a short restore window (0.5 s) wrong values are corrected back.
-- The connection is retried every 5 s; the task is supervised and restarted if it ever crashes.
+- 
+### Requirements : set in player volume fixed 100%, in material skin autorise volume for fixed players
 
 Inspired by [mbrennwa/camilla_LMS_volume_sync](https://github.com/mbrennwa/camilla_LMS_volume_sync).
 

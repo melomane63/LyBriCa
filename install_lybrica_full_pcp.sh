@@ -19,6 +19,9 @@
 #                                    page).
 #   3) ESP32C3 power button          config.txt GPIO lines, pcp.cfg GPIO options and
 #                                    shutdown-monitor.tcz (optional hardware).
+#   4) Tone Compass + Volume Bridge  downloads lybrica.py as /home/tc/lybrica-mod.py, then sets
+#                                    the ENABLE_* switches so that only the tone page and the
+#                                    LMS volume bridge stay on.
 #
 # Phase 1 is a fork of piCoreCDSP by JWahle (https://github.com/JWahle/piCoreCDSP)
 # License: MIT
@@ -28,7 +31,7 @@
 #
 # Each phase runs in its own process: an error in one phase does not stop the
 # menu, and nothing is saved (pcp bu) if that phase fails. The phases can also
-# be launched directly with:  sh install_lybrica_full_pcp.sh --run cdsp|lybrica|esp32
+# be launched directly with:  sh install_lybrica_full_pcp.sh --run cdsp|lybrica|esp32|tone
 # Reboot at the end to apply everything.
 # ---------------------------------------------------------------------------
 
@@ -1486,6 +1489,46 @@ install_esp32() {
 }
 
 ###########################################################################
+# PHASE 4 - TONE COMPASS + VOLUME BRIDGE ONLY
+#
+# Downloads lybrica.py to /home/tc/lybrica-mod.py (the editable override that
+# start_lybrica.sh copies over the factory version at each start), then sets
+# the ENABLE_* switches at the top of that file.
+###########################################################################
+install_tonebridge() {
+    MOD=/home/tc/lybrica-mod.py
+    MOD_TMP=/tmp/lybrica-mod.py.new
+
+    say "Downloading lybrica.py to $MOD..."
+    wget -q -O "$MOD_TMP" "$LYBRICA_URL" \
+        || { rm -f "$MOD_TMP"; echo "ERROR: download failed: $LYBRICA_URL" >&2; return 1; }
+    if head -c 300 "$MOD_TMP" | grep -qiE '<!doctype|<html'; then
+        rm -f "$MOD_TMP"
+        echo "ERROR: $LYBRICA_URL is a web page (use the raw URL)." >&2
+        return 1
+    fi
+    mv -f "$MOD_TMP" "$MOD" || { echo "ERROR: cannot write $MOD" >&2; return 1; }
+
+    set_enable() {  # $1 = ENABLE_NAME   $2 = True|False
+        if ! grep -Eq "^$1[[:space:]]*=[[:space:]]*(True|False)" "$MOD"; then
+            echo "!!! $1 not found in $MOD"
+            return 1
+        fi
+        sed -E -i "s/^($1[[:space:]]*=[[:space:]]*)(True|False)/\\1$2/" "$MOD" || return 1
+        echo ">>> $1 = $2"
+    }
+
+    set_enable ENABLE_LMS_SYNC      True  || return 1
+    set_enable ENABLE_WEB           True  || return 1
+    set_enable ENABLE_DISPLAY       False || return 1
+    set_enable ENABLE_REMOTE        False || return 1
+    set_enable ENABLE_AUTO_SWITCH   False || return 1
+    set_enable ENABLE_AUTO_POWEROFF False || return 1
+    set_enable ENABLE_EXT_RELAY     False || return 1
+    return 0
+}
+
+###########################################################################
 # DISPATCH: one phase = one process (sh "$SELF" --run <phase>)
 ###########################################################################
 if [ "$1" = "--run" ]; then
@@ -1493,7 +1536,8 @@ if [ "$1" = "--run" ]; then
         cdsp)    install_camilladsp ;;
         lybrica) install_lybrica ;;
         esp32)   install_esp32 ;;
-        *) fail "Unknown phase: $2 (use cdsp, lybrica or esp32)" ;;
+        tone)    install_tonebridge ;;
+        *) fail "Unknown phase: $2 (use cdsp, lybrica, esp32 or tone)" ;;
     esac
     exit $?
 fi
@@ -1508,6 +1552,7 @@ run_step() {  # $1 = cdsp|lybrica|esp32
         cdsp)    STEP_TITLE="PHASE 1/3 - CamillaDSP + CamillaGUI" ;;
         lybrica) STEP_TITLE="PHASE 2/3 - LyBriCa" ;;
         esp32)   STEP_TITLE="PHASE 3/3 - ESP32C3 power button" ;;
+        tone)    STEP_TITLE="PHASE 4 - Tone Compass + Volume Bridge only" ;;
     esac
     echo
     echo "############################################################"
@@ -1558,6 +1603,7 @@ run_choice() {
             1|cdsp)    run_step cdsp ;;
             2|lybrica) run_step lybrica ;;
             3|esp32)   run_step esp32 ;;
+            4|tone)    run_step tone ;;
             a|A|all)   run_all ;;
             r|R)       do_reboot ;;
             q|Q)       return 1 ;;
@@ -1593,6 +1639,7 @@ while true; do
     echo "                                  and _B-External.yml (external input)"
     echo "   2) LyBriCa                     daemon, BLE HID bridge, web files"
     echo "   3) ESP32C3 power button        config.txt GPIO lines (optional hardware)"
+    echo "   4) Tone Compass + Volume Bridge only"
     echo
     echo "   A) All phases, in order (1, 2, 3)"
     echo "  ------------------------------------------------------------"

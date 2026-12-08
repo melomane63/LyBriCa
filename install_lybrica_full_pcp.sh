@@ -16,7 +16,7 @@
 #   2) LyBriCa                       Remote / display / automatic source switching /
 #                                    LMS volume sync daemon, patched hid_ble_bridge.py,
 #                                    Material Skin web files (custom.js, tone circle
-#                                    page) and a TEMPORARY Material Skin patch.
+#                                    page).
 #   3) ESP32C3 power button          config.txt GPIO lines, pcp.cfg GPIO options and
 #                                    shutdown-monitor.tcz (optional hardware).
 #
@@ -1104,10 +1104,10 @@ EOF
     say "Patching pcp-bt.tcz (BLE HID bridge)..."
     patch_pcp_bt || echo "!!! WARNING: pcp-bt.tcz was not patched (see messages above)."
 
-    # 8c. Web files: Material Skin custom.js, tone circle page, and the
-    #     TEMPORARY material.min.js patch (see install_web_ui). A failure
-    #     here only warns, for the same reason as above.
-    say "Installing web files (custom.js, tone circle page, Material Skin patch)..."
+    # 8c. Web files: Material Skin custom.js and tone circle page (see
+    #     install_web_ui). A failure here only warns, for the same reason
+    #     as above.
+    say "Installing web files (custom.js, tone circle page)..."
     install_web_ui || echo "!!! WARNING: web files step incomplete (see messages above)."
 
     # 9. Register the launcher as a pCP user command.
@@ -1236,7 +1236,7 @@ patch_pcp_bt() {
 }
 
 ###########################################################################
-# Web files: Material Skin custom.js, tone circle page, TEMPORARY JS patch
+# Web files: Material Skin custom.js and tone circle page
 #
 # Everything lives on the persistent partition (no pcp bu needed).
 # - custom.js     -> slimserver/prefs/material-skin/
@@ -1273,35 +1273,6 @@ install_web_ui() {
     put_file "$WU_TMP/custom.js" "$WU_CUSTOM" || return 1
     put_file "$WU_TMP/tone_circle.html" "$WU_HTML" || return 1
 
-    # Old name of the page (before the rename): the new lybrica.py no longer
-    # serves it, so it is removed to avoid leaving a dead copy behind.
-    if [ -f "$WU_BASE/camilladsp/beosonic_lybrica.html" ]; then
-        rm -f "$WU_BASE/camilladsp/beosonic_lybrica.html" \
-            && echo ">>> Removed the old page: $WU_BASE/camilladsp/beosonic_lybrica.html"
-    fi
-
-    # ---- TEMPORARY: Material Skin patch ---------------------------------
-    # Remove this block once a Material Skin release contains the fix.
-    # Idempotent. A Material Skin update replaces the file and removes the
-    # patch (the next run of the installer applies it again).
-    JS="$WU_BASE/slimserver/Cache/InstalledPlugins/Plugins/MaterialSkin/HTML/material/html/js/material.min.js"
-    PATCH_FROM='if(void 0!=a){var e=[]'
-    if [ ! -f "$JS" ]; then
-        echo "!!! material.min.js not found: Material Skin not installed yet?"
-        echo "    custom.js is installed; re-run this step after installing Material Skin."
-        return 0
-    fi
-    if ! grep -qF "$PATCH_FROM" "$JS"; then
-        echo ">>> material.min.js: pattern not found (already patched, or another version): unchanged."
-        return 0
-    fi
-    [ -f "$JS.bak" ] || cp -p "$JS" "$JS.bak" || { echo "!!! Cannot back up $JS"; return 1; }
-    sed -i 's/if(void 0!=a){var e=\[\]/{var e=[]/' "$JS" || { echo "!!! sed failed on $JS"; return 1; }
-    if grep -qF "$PATCH_FROM" "$JS"; then
-        echo "!!! Patch not applied (pattern still present)."
-        return 1
-    fi
-    echo ">>> material.min.js patched (backup: $JS.bak)"
     return 0
 }
 

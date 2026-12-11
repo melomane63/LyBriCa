@@ -795,6 +795,15 @@ install_lybrica() {
     say "Downloading lybrica.py into the extension..."
     download_page_check "$LYBRICA_URL" "$EXT/usr/local/bin/lybrica.py"
 
+    # 5b. Trust the remote and set REMOTE_NAME (before the tcz is built)
+    say "Setting up the BLE remote..."
+    if setup_remote; then
+        set_remote_name "$EXT/usr/local/bin/lybrica.py"
+        [ -f "$HOME_DIR/lybrica-mod.py" ] && set_remote_name "$HOME_DIR/lybrica-mod.py"
+    else
+        echo "!!! WARNING: REMOTE_NAME left unchanged."
+    fi
+
     # 6. start_lybrica.sh -> in the extension (/usr/local/bin)
     #    PYTHONPATH export removed: modules are in /usr/local, visible to root
     #    and to tc without any extra environment variable.
@@ -1099,8 +1108,6 @@ EOF
     # 8b. BLE remote in native mode (see patch_pcp_bt). A failure only warns.
     say "Patching pcp-bt.tcz (native BLE mode)..."
     patch_pcp_bt || echo "!!! WARNING: pcp-bt.tcz was not patched (see messages above)."
-    trust_ble_remotes
-    echo ">>> Remote paired later? Run: bluetoothctl trust <MAC> ; pcp bu"
 
     # 8c. Web files: Material Skin custom.js and tone circle page (see
     #     install_web_ui). A failure here only warns, for the same reason
@@ -1195,12 +1202,97 @@ patch_pcp_bt() {
     echo ">>> pcp-bt.tcz rebuilt: native BLE mode (active after reboot)."
 }
 
-# Trust the paired input devices so that BlueZ reconnects them
-trust_ble_remotes() {
-    for mac in $(timeout 10 bluetoothctl devices Paired 2>/dev/null | awk '/^Device/{print $2}'); do
-        timeout 10 bluetoothctl info "$mac" | grep -q 'Icon: input-' \
-            && timeout 10 bluetoothctl trust "$mac"
+###########################################################################
+# BLE remote: trust the paired remote and write the name of its keyboard
+# into REMOTE_NAME of lybrica.py. BlueZ is first switched to native mode
+# (hog enabled), otherwise the keyboard does not exist yet. Not fatal.
+###########################################################################
+keyboard_name() {  # $1 = MAC
+    KB_LIST=$(awk -v m="Uniq=$(echo "$1" | tr 'A-F' 'a-f')" '
+        BEGIN { RS=""; FS="\n" }
+        index($0, m) {
+            n = ""; kbd = 0
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^N: Name=/) { n = $i; sub(/^N: Name="/, "", n); sub(/"$/, "", n) }
+                if ($i ~ /^H: Handlers=.*kbd/) kbd = 1
+            }
+            if (kbd) print n
+        }' /proc/bus/input/devices)
+    { echo "$KB_LIST" | grep ' Keyboard$' || echo "$KB_LIST"; } | head -n 1
+}
+
+setup_remote() {
+    REMOTE_FOUND=""
+    LIST=/tmp/paired_remotes
+    while :; do
+        : > "$LIST"
+        timeout 10 bluetoothctl devices Paired 2>/dev/null | while read -r _ mac name; do
+            timeout 10 bluetoothctl info "$mac" </dev/null | grep -q 'Icon: input-' \
+                && echo "$mac $name" >> "$LIST"
+        done
+        COUNT=$(grep -c . "$LIST")
+        [ "$COUNT" -gt 0 ] && break
+        echo
+        echo "No paired remote found. Please pair your remote now"
+        echo "(pCP web interface, Bluetooth page)."
+        printf "Press Enter when done, or s to skip: "
+        read -r ANS || return 1
+        case "$ANS" in s|S) rm -f "$LIST"; return 1 ;; esac
     done
+
+    NUM=1
+    if [ "$COUNT" -gt 1 ]; then
+        echo "Several input devices are paired:"
+        awk '{ print "  " NR ") " $0 }' "$LIST"
+        printf "Which one is the remote? [1-%s]: " "$COUNT"
+        read -r NUM || NUM=1
+        case "$NUM" in ""|*[!0-9]*) NUM=1 ;; esac
+    fi
+    MAC=$(sed -n "${NUM}p" "$LIST" | cut -d' ' -f1)
+    rm -f "$LIST"
+    [ -n "$MAC" ] || { echo "!!! Invalid choice."; return 1; }
+
+    # Switch the running bluetoothd to native mode
+    sudo pkill -f hid_ble_bridge
+    if pgrep -f 'bluetoothd.*noplugin=hog' >/dev/null; then
+        say "Restarting bluetoothd with hog enabled..."
+        sudo pkill bluetoothd
+        sleep 2
+        sudo modprobe uhid
+        sudo sh -c '/usr/local/lib/bluetooth/bluetoothd -n --experimental >/var/log/bluetoothd-install.log 2>&1 &'
+        sleep 3
+        timeout 10 bluetoothctl power on
+    fi
+    timeout 10 bluetoothctl trust "$MAC"
+
+    for try in 1 2 3; do
+        printf "Press a key on the remote, then Enter: "
+        read -r _ || return 1
+        timeout 15 bluetoothctl connect "$MAC" >/dev/null 2>&1
+        sleep 3
+        REMOTE_FOUND=$(keyboard_name "$MAC")
+        [ -n "$REMOTE_FOUND" ] && { echo ">>> Remote keyboard: $REMOTE_FOUND"; return 0; }
+        echo "!!! Keyboard not found (attempt $try/3)."
+    done
+    return 1
+}
+
+set_remote_name() {  # $1 = lybrica script, name in REMOTE_FOUND
+    if ! grep -q '^[[:space:]]*REMOTE_NAME[[:space:]]*=' "$1"; then
+        echo "!!! REMOTE_NAME not found in $1"
+        return 1
+    fi
+    RN="$REMOTE_FOUND" awk '
+        /^[[:space:]]*REMOTE_NAME[[:space:]]*=/ && match($0, /"[^"]*"/) {
+            $0 = substr($0, 1, RSTART - 1) "\"" ENVIRON["RN"] "\"" substr($0, RSTART + RLENGTH)
+        }
+        { print }' "$1" > /tmp/lybrica.name || return 1
+    if cmp -s /tmp/lybrica.name "$1"; then
+        echo ">>> $1: REMOTE_NAME already correct."
+    else
+        cat /tmp/lybrica.name > "$1" && echo ">>> $1: REMOTE_NAME = \"$REMOTE_FOUND\""
+    fi
+    rm -f /tmp/lybrica.name
 }
 
 ###########################################################################

@@ -14,7 +14,7 @@
 #                                    group A) and _B-External.yml (external input,
 #                                    group B).
 #   2) LyBriCa                       Remote / display / automatic source switching /
-#                                    LMS volume sync daemon, patched hid_ble_bridge.py,
+#                                    LMS volume sync daemon, native BLE remote,
 #                                    Material Skin web files (custom.js, tone circle
 #                                    page).
 #   3) ESP32C3 power button          config.txt GPIO lines, pcp.cfg GPIO options and
@@ -74,7 +74,7 @@ SQ_UPSAMPLE="hLE"
 SQ_ALSA_PARAMS="::32:"
 SQ_CLOSEOUT="3"
 
-# --- Phase 2: LyBriCa + BLE HID bridge + web files -----------------------
+# --- Phase 2: LyBriCa + web files -----------------------
 PYCAMILLA_REF="next5"            # branch, tag or commit of pycamilladsp
 PYCAMILLA_URL="git+https://github.com/HEnquist/pycamilladsp.git@${PYCAMILLA_REF}"
 
@@ -84,10 +84,6 @@ LYBRICA_URL="https://github.com/melomane63/LyBriCa/raw/refs/heads/main/lybrica.p
 # Material Skin button and tone circle page (raw URLs, no HTML)
 CUSTOM_JS_URL="https://raw.githubusercontent.com/melomane63/LyBriCa/refs/heads/main/custom.js"
 TONE_CIRCLE_HTML_URL="https://raw.githubusercontent.com/melomane63/LyBriCa/refs/heads/main/tone_circle.html"
-
-# Patched hid_ble_bridge.py (raw URL, no HTML), hosted in the LyBriCa repo.
-# The "hidbridge" init script of pcp-bt.tcz is left untouched.
-PCP_BT_HID_BLE_BRIDGE_URL="https://raw.githubusercontent.com/melomane63/LyBriCa/refs/heads/main/hid_ble_bridge.py"
 
 # --- Phase 3: ESP32C3 ------------------------------------------------------
 # No remote URL: only local pCP files (config.txt, pcp.cfg) and
@@ -715,7 +711,7 @@ echo "Web interface: http://<address of the Pi>:5005/gui/index.html"
 }
 
 ###########################################################################
-# PHASE 2 - LYBRICA + BLE HID BRIDGE (patched pcp-bt.tcz) + WEB FILES
+# PHASE 2 - LYBRICA + NATIVE BLE REMOTE (pcp-bt.tcz) + WEB FILES
 #
 # Layout:
 #   lybrica.tcz (read-only, rebuilt at each run)
@@ -739,8 +735,7 @@ echo "Web interface: http://<address of the Pi>:5005/gui/index.html"
 # unlike the old pip --user install in /home/tc/.local.
 ###########################################################################
 install_lybrica() {
-    # PYCAMILLA_REF, PYCAMILLA_URL, TM1637_URL, LYBRICA_URL and
-    # PCP_BT_HID_BLE_BRIDGE_URL are defined globally.
+    # PYCAMILLA_REF, PYCAMILLA_URL, TM1637_URL, LYBRICA_URL are defined globally.
 
     OPT=/etc/sysconfig/tcedir/optional
     TMPDIR_LY=/tmp/install_lybrica
@@ -1101,11 +1096,11 @@ EOF
     grep -qx "lybrica.tcz" /etc/sysconfig/tcedir/onboot.lst \
         || echo "lybrica.tcz" >> /etc/sysconfig/tcedir/onboot.lst
 
-    # 8b. BLE HID bridge: rebuild pcp-bt.tcz with the patched hid_ble_bridge.py
-    #     (see patch_pcp_bt). A failure here only warns: LyBriCa itself is
-    #     already installed and pcp bu must still run.
-    say "Patching pcp-bt.tcz (BLE HID bridge)..."
+    # 8b. BLE remote in native mode (see patch_pcp_bt). A failure only warns.
+    say "Patching pcp-bt.tcz (native BLE mode)..."
     patch_pcp_bt || echo "!!! WARNING: pcp-bt.tcz was not patched (see messages above)."
+    trust_ble_remotes
+    echo ">>> Remote paired later? Run: bluetoothctl trust <MAC> ; pcp bu"
 
     # 8c. Web files: Material Skin custom.js and tone circle page (see
     #     install_web_ui). A failure here only warns, for the same reason
@@ -1150,7 +1145,7 @@ EOF
     echo "  /usr/local/bin/start_lybrica.sh   (launcher, from the extension)"
     echo "  /usr/local/bin/lybrica            (symlink, e.g. 'lybrica help')"
     echo "  /usr/local/bin/lybrica.py         (from the extension, read-only)"
-    echo "  pcp-bt.tcz                        (rebuilt with the patched hid_ble_bridge.py)"
+    echo "  pcp-bt.tcz                        (native BLE mode, no HID bridge)"
     echo "  /mnt/mmcblk0p2/tce/slimserver/prefs/material-skin/custom.js"
     echo "  /mnt/mmcblk0p2/tce/camilladsp/tone_circle.html"
     echo "  /home/tc/lybrica-mod.py           (optional, create with 'lybrica reset')"
@@ -1165,77 +1160,47 @@ EOF
 }
 
 ###########################################################################
-# BLE HID bridge: patch pcp-bt.tcz
+# BLE remote in native mode: patch pcp-bt.tcz
 #
-# pCP's own pcp-bt.tcz ships hid_ble_bridge.py. This replaces it with the
-# version from the LyBriCa repository
-#   https://github.com/melomane63/LyBriCa
-# by unpacking pcp-bt.tcz, swapping the file, rebuilding the squashfs and
-# putting it back. The "hidbridge" init script is left untouched. The result
-# takes effect at the next reboot.
-#
-# - Idempotent: nothing is rebuilt if the extension already has this file.
-# - Safe: the file is downloaded and checked BEFORE anything is touched.
-# - Not fatal: returns non-zero with a message, the caller only warns.
-#
-# Uses OPT and TMPDIR_LY from install_lybrica; needs unsquashfs / mksquashfs
-# (squashfs-tools.tcz, already loaded with the temporary build tools).
+# Removes "--noplugin=hog" and the start of the HID bridges from the pcp-bt
+# init script, so that BlueZ handles BLE remotes itself. Idempotent, not
+# fatal. The first modified extension is saved in /home/tc.
 ###########################################################################
 patch_pcp_bt() {
     PB_TCZ="$OPT/pcp-bt.tcz"
     PB_TMP="$TMPDIR_LY/pcp-bt"
-    PB_EXT="$PB_TMP/ext"
+    PB_INIT="$PB_TMP/ext/usr/local/etc/init.d/pcp-bt"
 
-    if [ ! -f "$PB_TCZ" ]; then
-        echo "!!! pcp-bt.tcz not found in $OPT."
-        echo "    Install Bluetooth from the pCP web interface first, then re-run this step."
-        return 1
-    fi
-    if ! command -v unsquashfs >/dev/null 2>&1; then
-        echo "!!! unsquashfs not found (squashfs-tools.tcz not loaded?)"
-        return 1
-    fi
-
+    [ -f "$PB_TCZ" ] || { echo "!!! pcp-bt.tcz not found: install Bluetooth first."; return 1; }
     mkdir -p "$PB_TMP"
+    unsquashfs -f -d "$PB_TMP/ext" "$PB_TCZ" > /dev/null \
+        || { echo "!!! unsquashfs failed"; return 1; }
+    [ -f "$PB_INIT" ] || { echo "!!! init script missing in pcp-bt.tcz"; return 1; }
 
-    # 1. Download and check the file before touching anything
-    wget -q -O "$PB_TMP/hid_ble_bridge.py" "$PCP_BT_HID_BLE_BRIDGE_URL" \
-        || { echo "!!! Download failed: $PCP_BT_HID_BLE_BRIDGE_URL"; return 1; }
-    if head -c 300 "$PB_TMP/hid_ble_bridge.py" | grep -qiE '<!doctype|<html'; then
-        echo "!!! hid_ble_bridge.py is a web page (use the raw URL)."
-        return 1
-    fi
-    python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$PB_TMP/hid_ble_bridge.py" \
-        || { echo "!!! hid_ble_bridge.py is not valid Python"; return 1; }
-
-    # 2. Unpack the current pcp-bt.tcz
-    unsquashfs -f -d "$PB_EXT" "$PB_TCZ" > /dev/null \
-        || { echo "!!! unsquashfs failed on $PB_TCZ"; return 1; }
-    [ -d "$PB_EXT/usr/local/bin" ] \
-        || { echo "!!! usr/local/bin missing in pcp-bt.tcz: unexpected layout"; return 1; }
-
-    # 3. Already patched? Then there is nothing to rebuild
-    if cmp -s "$PB_TMP/hid_ble_bridge.py" "$PB_EXT/usr/local/bin/hid_ble_bridge.py"; then
-        echo ">>> pcp-bt.tcz already contains this hid_ble_bridge.py: nothing to do."
+    if ! grep -qE -e '--noplugin=hog|^[[:space:]]*start_hid_bridges[[:space:]]*$' "$PB_INIT"; then
+        echo ">>> pcp-bt.tcz already in native mode: nothing to do."
         return 0
     fi
 
-    # 4. Swap the file
-    cp "$PB_TMP/hid_ble_bridge.py" "$PB_EXT/usr/local/bin/hid_ble_bridge.py"
-    chmod 755 "$PB_EXT/usr/local/bin/hid_ble_bridge.py"
-
-    # 5. Rebuild and put it back
-    mksquashfs "$PB_EXT" "$PB_TMP/pcp-bt.tcz" -noappend -all-root > /dev/null \
+    sed -i -e '/--noplugin=hog/d' -e '/^[[:space:]]*start_hid_bridges[[:space:]]*$/d' "$PB_INIT"
+    sh -n "$PB_INIT" || { echo "!!! patched init script is invalid"; return 1; }
+    mksquashfs "$PB_TMP/ext" "$PB_TMP/pcp-bt.tcz" -noappend -all-root -b 4k > /dev/null \
         || { echo "!!! mksquashfs failed"; return 1; }
 
-    # The original md5 no longer matches the rebuilt file: keep it as .orig
-    if [ -f "$OPT/pcp-bt.tcz.md5.txt" ]; then
-        [ -f "$OPT/pcp-bt.tcz.md5.txt.orig" ] || cp "$OPT/pcp-bt.tcz.md5.txt" "$OPT/pcp-bt.tcz.md5.txt.orig"
-        rm -f "$OPT/pcp-bt.tcz.md5.txt"
-    fi
+    [ -f "$HOME_DIR/pcp-bt.tcz.avant-natif" ] \
+        || cp "$PB_TCZ" "$HOME_DIR/pcp-bt.tcz.avant-natif" \
+        || { echo "!!! backup failed"; return 1; }
+    rm -f "$OPT/pcp-bt.tcz.md5.txt"
     mv -f "$PB_TMP/pcp-bt.tcz" "$PB_TCZ"
-    echo ">>> pcp-bt.tcz rebuilt with the patched hid_ble_bridge.py (active after reboot)."
-    return 0
+    echo ">>> pcp-bt.tcz rebuilt: native BLE mode (active after reboot)."
+}
+
+# Trust the paired input devices so that BlueZ reconnects them
+trust_ble_remotes() {
+    for mac in $(timeout 10 bluetoothctl devices Paired 2>/dev/null | awk '/^Device/{print $2}'); do
+        timeout 10 bluetoothctl info "$mac" | grep -q 'Icon: input-' \
+            && timeout 10 bluetoothctl trust "$mac"
+    done
 }
 
 ###########################################################################
@@ -1637,7 +1602,7 @@ while true; do
     echo
     echo "   1) CamillaDSP 5 + CamillaGUI   configs _A-loopback.yml (streamer)"
     echo "                                  and _B-External.yml (external input)"
-    echo "   2) LyBriCa                     daemon, BLE HID bridge, web files"
+    echo "   2) LyBriCa                     daemon, native BLE remote, web files"
     echo "   3) ESP32C3 power button        config.txt GPIO lines (optional hardware)"
     echo "   4) Tone Compass + Volume Bridge only"
     echo

@@ -320,7 +320,7 @@ LMS_SYNC_DEBUG = False      # Log volume/mute changes and raw LMS notifications
 PROBE_DEBUG = False         # Log input probe measurements, to calibrate SIGNAL_ON_DB
 
 # Ambient light sensor (ADC) -> display brightness
-ADC_LEVELS = [80, 1000, 2500, 3500]
+ADC_LEVELS = [100, 1000, 2500, 3500]
 BRIGHTNESS_LEVELS = [0, 1, 2, 3, 7]
 
 VOLUME_KEYS = (KEY_BINDINGS['VOLUMEDOWN'], KEY_BINDINGS['VOLUMEUP'])

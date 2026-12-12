@@ -147,7 +147,7 @@ const TONE_URL="/api/tone", PRESETS_URL="/api/tone-presets", LOUDNESS_URL="/api/
 const MAX_DB=6, STEP_DB=.25, SEND_EVERY_MS=100;
 const SYNC_EVERY_MS=1500;   // how often the page re-reads the server (remote control changes)
 const BUSY_HOLD_MS=1500;    // no re-read for this long after the user touched a control
-const DEFAULT_GAINS={Neutral:{bass:0,treble:0},Voice:{bass:-2.0,treble:0},Clear:{bass:-2.0,treble:2.0},Dark:{bass:0,treble:-2.0}};
+const DEFAULT_GAINS={Flat:{bass:0,treble:0},Voice:{bass:-2.0,treble:0},Clear:{bass:-2.0,treble:2.0},Dark:{bass:0,treble:-2.0}};
 const CORNERS=[[1,-1],[1,1],[-1,1],[-1,-1]];
 function gains(angle,dist) {
   const a=((angle%360)+360)%360, i=Math.floor(a/90)%4, f=(a%90)/90;
@@ -157,7 +157,7 @@ function gains(angle,dist) {
 }
 const control=document.getElementById("control"),area=document.getElementById("area"),dot=document.getElementById("dot");
 const labels=[...document.querySelectorAll(".lbl")];
-let angle=0,dist=0,lastSent=0,timer=null,warned=false,presets={},activePreset="Neutral";
+let angle=0,dist=0,lastSent=0,timer=null,warned=false,presets={},activePreset="Flat";
 let busyUntil=0;            // the user is acting: do not overwrite the controls from the server
 let presetsSig="";          // signature of the last rendered presets list (avoids useless redraws)
 const markBusy=()=>{busyUntil=Date.now()+BUSY_HOLD_MS;};
@@ -226,10 +226,10 @@ document.getElementById("save").addEventListener("click",async()=>{
   try{const data=await apiPost({action:"save",name});presets=data.presets;activePreset=data.active;renderPresets();}catch(e){}
 });
 document.getElementById("edit").addEventListener("click",async()=>{
-  const names=Object.keys(presets).filter(n=>n!=="Neutral");if(!names.length)return;
+  const names=Object.keys(presets).filter(n=>n!=="Flat");if(!names.length)return;
   const choice=prompt("Choose a preset:\n\n"+names.join(" · "));
   if(choice===null)return;
-  if(!Object.prototype.hasOwnProperty.call(presets,choice)||choice==="Neutral"){return;}
+  if(!Object.prototype.hasOwnProperty.call(presets,choice)||choice==="Flat"){return;}
   const isDefault=["Voice","Clear","Dark"].includes(choice);
   if(isDefault){
     const action=prompt(`“${choice}” is a built-in preset.\n\nEnter save or reset`);
@@ -268,7 +268,7 @@ document.getElementById("edit").addEventListener("click",async()=>{
     try{
       const data=await apiPost({action:"delete",name:choice});presets=data.presets;activePreset=data.active;
       renderPresets();
-      if(activePreset==="Neutral")await loadTone();
+      if(activePreset==="Flat")await loadTone();
     }catch(e){}return;
   }
   if(cmd==="rename"){

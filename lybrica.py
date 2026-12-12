@@ -1,4 +1,4 @@
-# Lybrica V2.5
+# Lybrica V2.6
 # Copyright (c) 2026 Domenico GUERRA
 #
 # Portions of this file (circular Tone control logic) are adapted from Beocreate 2:
@@ -73,7 +73,7 @@ ENABLE_REMOTE         = True   # Remote control (all keys: volume, mute, LMS, BA
 ENABLE_DISPLAY        = True   # TM1637 display + ambient light sensor
                                # (the tone / loudness keys need it).
                                # When the display would normally go blank (silence,
-                               # relay off, no key press), it shows the time (HHh MM)
+                               # relay off, no key press), it shows the time (HH-MM)
                                # instead. Any key press returns to the volume screen.
                                # The system time zone must be set (on piCorePlayer:
                                # pCP web interface).
@@ -221,7 +221,19 @@ SIGNAL_ON_DB = -60.0    # above which audio is considered present on a probed in
 
 CLK, DIO = 23, 24           # TM1637 display pins
 
-SCREEN_RETURN_DELAY = 15    # Seconds without key press before the tone / loudness screen returns to the volume screen
+VOLUME_DIGITS = 3           # Volume screen: 4 = "-45.5" (label of 2 characters, tenth shown)
+                            #                3 = "-45" / "-45." (label of 3 characters; the
+                            #                    decimal point after the units marks the half dB)
+if VOLUME_DIGITS not in (3, 4):
+    raise ValueError("VOLUME_DIGITS must be 3 or 4")
+
+TONE_STYLE = "classic"      # Tone screen: "bars"    = sign shown as a bar (low / middle / top)
+                            #              "classic" = "B-6 3T": minus sign before a negative
+                            #                          value, nothing before zero or positive
+if TONE_STYLE not in ("bars", "classic"):
+    raise ValueError('TONE_STYLE must be "bars" or "classic"')
+
+SCREEN_RETURN_DELAY = 15    # Seconds without key press before the tone / presets / loudness screen returns to the volume screen
 WAKE_DISPLAY_DELAY = 30     # Seconds the display stays on after a key press that woke it while the relay is
                             # already off. Independent of POWER_OFF_DELAY.
 
@@ -237,16 +249,18 @@ KEY_BINDINGS = {
     'PLAYPAUSE':     'KEY_PLAYPAUSE',    # Pause (short) / stop (long) - LMS
     'PREVIOUSSONG':  'KEY_PREVIOUSSONG', # Previous (short) / rewind (long) - LMS
     'NEXTSONG':      'KEY_NEXTSONG',     # Next (short) / fast-forward (long) - LMS
-    'UP':            'KEY_UP',           # Tone: Bass +0.5 dB. Loudness screen: +
-    'DOWN':          'KEY_DOWN',         # Tone: Bass -0.5 dB. Loudness screen: -
-    'LEFT':          'KEY_LEFT',         # Tone: Treble -0.5 dB
-    'RIGHT':         'KEY_RIGHT',        # Tone: Treble +0.5 dB
+    'UP':            'KEY_UP',           # Tone: Bass +0.5 dB. Loudness: +. Presets: next preset
+    'DOWN':          'KEY_DOWN',         # Tone: Bass -0.5 dB. Loudness: -. Presets: previous preset
+    'LEFT':          'KEY_LEFT',         # Tone: Treble -0.5 dB. Presets: nothing
+    'RIGHT':         'KEY_RIGHT',        # Tone: Treble +0.5 dB. Presets: nothing
     'POWER':         'KEY_POWER',        # Long: toggle relay (needs ENABLE_AUTO_POWEROFF)
                                          # Very long: shutdown (always)
-    'ENTER':         'KEY_ENTER',        # Short: volume screen -> tone screen (like the arrows);
-                                         # tone screen: reset/restore; loudness screen:
-                                         # loudness enable / disable.
-                                         # Long: volume or tone -> Loudness, loudness -> volume.
+    'ENTER':         'KEY_ENTER',        # Short: volume screen -> last chosen tone / presets screen
+                                         # (like the arrows); tone screen: reset/restore;
+                                         # presets screen: FLAT <-> previous preset;
+                                         # loudness screen: loudness enable / disable.
+                                         # Long: volume -> Loudness, loudness -> volume,
+                                         # tone <-> presets (the choice is remembered).
     'BACK':          'KEY_BACK',         # Cycle within the active group, whatever the auto switch mode
     'HOMEPAGE':      'KEY_HOMEPAGE',     # AUTO SWITCH ON : long = automatism on/off
                                          #                  short, auto ON : nothing
@@ -781,7 +795,7 @@ def load_settings():
     # Built-in presets. Keep these values in sync with DEFAULT_GAINS in tone_circle.html
     # (the page uses them for its "reset" action).
     defaults = {
-        "Neutral": {"bass": 0.0,  "treble": 0.0},
+        "Flat":    {"bass": 0.0,  "treble": 0.0},
         "Voice":   {"bass": -2.0, "treble": 0.0},
         "Clear":   {"bass": -2.0, "treble": 2.0},
         "Dark":    {"bass": 0.0,  "treble": -2.0},
@@ -794,14 +808,18 @@ def load_settings():
         gains = _clean_gains(item)
         if gains is not None:
             clean_presets[name.strip()[:32]] = gains
-    active = data.get("tone_active", "Neutral")
+    active = data.get("tone_active", "Flat")
     if active not in clean_presets:
-        active = "Neutral"
+        active = "Flat"
+    tone_screen = data.get("tone_screen", "presets")
+    if tone_screen not in ("tone", "presets"):
+        tone_screen = "presets"
     return {
         "configs": configs if isinstance(configs, dict) else {},
         "last_config": last_config if isinstance(last_config, dict) else {},
         "tone_presets": clean_presets,
         "tone_active": active,
+        "tone_screen": tone_screen,
     }
 
 
@@ -1327,6 +1345,7 @@ async def volume_watcher_loop():
                 resync_retries = 0
 
                 redraw = {"tone": display_tone_info,
+                          "presets": display_presets_info,
                           "loudness": display_loudness_info}.get(last_displayed)
                 if redraw and not scroll_active() and not display_is_off:
                     redraw()
@@ -1765,8 +1784,9 @@ def update_ext_relay():
 # =====================================================================
 
 
-last_displayed = None           # "volume", "tone", "loudness", "message", "clock"
+last_displayed = None           # "volume", "tone", "presets", "loudness", "message", "clock"
 blank_volume_when_mute = False
+half_db_dot_blinks = False     # VOLUME_DIGITS = 3: the volume on screen ends in .5
 display_is_off = False
 
 
@@ -1822,30 +1842,30 @@ def clear_display():
     tm.write(tm.encode_string(" " * 6))
 
 
-_last_clock_str = None          # Last string drawn by draw_clock(), used to avoid
-                                # rewriting the TM1637 every second when the
-                                # displayed minute has not changed. Reset to None
+_last_clock_str = None          # Last (text, blink phase) drawn by draw_clock(), to
+                                # skip writes when nothing changed. Reset to None
                                 # before the first draw after the screen has been
-                                # cleared (see sleep_display).
+                                # used for something else (see sleep_display).
 
 
 def draw_clock():
-    """Draw HHh MM. Writes only when the displayed text changes (once a minute),
-    so a redraw does not hit the TM1637 bus for nothing."""
+    """Draw HH-MM, left aligned, the dash blinking. Writes only when the time or the
+    blink phase changes, so a redraw does not hit the TM1637 bus for nothing."""
     global _last_clock_str
-    clock_str = time.strftime("%Hh %M")
-    if clock_str == _last_clock_str:
+    clock_str = time.strftime("%H %M ")
+    dot = blink_on()
+    if (clock_str, dot) == _last_clock_str:
         return
-    _last_clock_str = clock_str
+    _last_clock_str = (clock_str, dot)
     segs = tm.encode_string(clock_str)
-    segs[2] = 0x74                  # 'h' (segments C, E, F, G): the display reads
-                                    # like "12h 34"
+    if dot:
+        segs[2] = 0x40              # segment G, dash after the hours: "12-34"
     tm.write(swap(segs))
 
 
 def sleep_display():
     """Called when the display should sleep (silence + no key press): shows the
-    clock (HHh MM) and keeps display_is_off True, so any key press still wakes
+    clock (HH-MM) and keeps display_is_off True, so any key press still wakes
     the volume screen.
     Does nothing once the shutdown has started: the HALT message must stay."""
     global display_is_off, last_displayed, _last_clock_str
@@ -1955,11 +1975,11 @@ def _strip_accents(s):
 _NOT_DISPLAYABLE_RE = re.compile(r"[^ *\-0-9A-Za-z_|]")
 
 
-def get_config_display_label():
-    """3-char label: title if present, else the file name. The group prefix
-    "_X-" is reduced to a single "_" ("_B-television" -> "_te"). The '|'
-    character is a safety net for a non-renamed file: it shows up instead of
-    silently displaying a shifted name."""
+def get_config_display_label(width=2):
+    """`width`-char label (2, or 3 with VOLUME_DIGITS = 3): title if present,
+    else the file name. The group prefix "_X-" is reduced to a single "_"
+    ("_B-television" -> "_t"). The '|' character is a safety net for a
+    non-renamed file: it shows up instead of silently displaying a shifted name."""
     title = config_active.get("title")
     if title:
         label = title.strip()
@@ -1972,21 +1992,27 @@ def get_config_display_label():
     label = _strip_accents(label)
     label = _NOT_DISPLAYABLE_RE.sub("", label)
     if not label:
-        label = "---"
-    return label[:3].ljust(3)
+        label = "-" * width
+    return label[:width].ljust(width)
 
 
 def display_volume_info(current_volume=None, is_muted=None):
-    """Show the config label and the volume.
+    """Show the config label and the volume, right aligned.
 
-    Indicators (blink phase shared by all):
-      segs[2] DP    : CONF MANUAL (auto switch OFF), blinking
-      segs[3] DP    : POWER auto OFF (relay forced off by the POWER key), blinking
-      segs[3] Seg G : separator, always on
-      segs[5] DP    : half-dB indicator
-      label (3 chars): blinks when the config was chosen OUTSIDE this script
+    VOLUME_DIGITS = 4: label (2 chars), separator, volume "45.5" (3 chars).
+    VOLUME_DIGITS = 3: label (3 chars), separator, volume "45" (2 chars); the
+                       decimal point after the units blinks to mark the half dB
+                       (-45.5).
+
+    Indicators (blink phase shared by all), with L = label length (2 or 3):
+      segs[L-1] DP  : CONF MANUAL (auto switch OFF), blinking
+      segs[L] DP    : POWER auto OFF (relay forced off by the POWER key), blinking
+      segs[L] Seg G : separator / minus sign, always on
+      segs[L+2] DP  : decimal point of the volume (always on with 4 digits,
+                      only for a half dB with 3 digits, then blinking)
+      label          : blinks when the config was chosen OUTSIDE this script
     """
-    global blank_volume_when_mute, last_displayed, display_is_off
+    global blank_volume_when_mute, last_displayed, display_is_off, half_db_dot_blinks
 
     if not ENABLE_DISPLAY:
         return
@@ -2001,37 +2027,41 @@ def display_volume_info(current_volume=None, is_muted=None):
         if is_muted is None:
             is_muted = cdsp.volume.main_mute()
 
-    config_label = get_config_display_label()
-
+    label_len = 2 if VOLUME_DIGITS == 4 else 3
+    config_label = get_config_display_label(label_len)
     if current_config_external and not blink_on():
-        config_label_display = "   "
-    else:
-        config_label_display = config_label
+        config_label = " " * label_len
 
-    if is_muted and not is_volume_key_held:
-        blank_volume_when_mute, volume_str = True, f"{config_label_display} --"
-        has_half = False
+    half = 0
+    blank_volume_when_mute = bool(is_muted and not is_volume_key_held)
+    if blank_volume_when_mute:
+        digits = "-" * (VOLUME_DIGITS - 1)
     else:
-        abs_db = abs(current_volume)
-        whole = int(abs_db)
-        has_half = (abs_db - whole) >= 0.25
-        blank_volume_when_mute, volume_str = False, f"{config_label_display} {whole:02d}"
+        # Nearest 0.5 dB, limited to 99.5 (only 2 integer digits)
+        halves = min(int(abs(current_volume) * 2 + 0.5), 199)
+        whole, half = divmod(halves, 2)
+        digits = f"{whole:02d}" + (str(5 if half else 0) if VOLUME_DIGITS == 4 else "")
+    volume_str = f"{config_label} {digits}"
 
     segs = encode_string_extended(tm, volume_str)
 
-    if has_half:
-        segs[5] |= 0x80
+    # Decimal point after the units: fixed with 4 digits; with 3 digits it marks
+    # a half dB, blinking. `half` stays 0 while the volume is blanked (mute).
+    half_db_dot_blinks = VOLUME_DIGITS == 3 and bool(half)
+    if ((VOLUME_DIGITS == 4 and not blank_volume_when_mute)
+            or (half_db_dot_blinks and blink_on())):
+        segs[label_len + 2] |= 0x80
 
-    # Seg G on segs[3]: separator, always on.
-    segs[3] |= 0x40
+    # Seg G on the separator: minus sign, always on.
+    segs[label_len] |= 0x40
 
-    # DP on segs[3]: POWER auto OFF (relay forced off by the POWER key), blinking.
+    # DP on the separator: POWER auto OFF (relay forced off by the POWER key), blinking.
     if ENABLE_AUTO_POWEROFF and not auto_power_enabled and blink_on():
-        segs[3] |= 0x80
+        segs[label_len] |= 0x80
 
-    # DP on segs[2] (last label character): CONF MANUAL (auto switch OFF), blinking.
+    # DP on the last label character: CONF MANUAL (auto switch OFF), blinking.
     if ENABLE_AUTO_SWITCH and not auto_switch_enabled and blink_on():
-        segs[2] |= 0x80
+        segs[label_len - 1] |= 0x80
 
     tm.write(swap(segs))
     last_displayed = "volume"
@@ -2039,21 +2069,29 @@ def display_volume_info(current_volume=None, is_muted=None):
 
 
 def _tone_segments(bass, treble):
-    """Tone screen, 6 positions: B | |bass| | bass sign | treble sign | |treble| | T.
-    The sign is a bar: low (segment D) if negative, middle (segment G) if zero,
-    top (segment A) if positive. A decimal point on a digit marks an extra half
-    unit (from 0.25 up: the web circle works in quarters, which are shown
-    approximately)."""
+    """Tone screen, 6 positions, according to TONE_STYLE:
+      "bars"    : B | |bass| | bass sign | treble sign | |treble| | T
+                  The sign is a bar: low (segment D) if negative, middle
+                  (segment G) if zero, top (segment A) if positive.
+      "classic" : B | bass sign | |bass| | treble sign | |treble| | T
+                  The sign is a minus (segment G) if negative, blank otherwise.
+    A decimal point on a digit marks an extra half unit (from 0.25 up: the web
+    circle works in quarters, which are shown approximately)."""
+    classic = TONE_STYLE == "classic"
     segs = bytearray(6)
     segs[0] = tm.encode_char('B')
     segs[5] = tm.encode_char('T')
-    for digit_pos, sign_pos, value in ((1, 2, bass), (4, 3, treble)):
+    # (digit position, sign position, gain)
+    bass_pos = (2, 1) if classic else (1, 2)
+    for digit_pos, sign_pos, value in ((*bass_pos, bass), (4, 3, treble)):
         mag = abs(value)
         whole = int(mag)
         segs[digit_pos] = tm.encode_char(str(whole))
         if (mag - whole) >= 0.25:
             segs[digit_pos] |= 0x80
-        if value < -1e-9:
+        if classic:
+            segs[sign_pos] = 0x40 if value < -1e-9 else 0x00    # minus or blank
+        elif value < -1e-9:
             segs[sign_pos] = 0x08       # segment D: low bar
         elif value > 1e-9:
             segs[sign_pos] = 0x01       # segment A: top bar
@@ -2075,6 +2113,31 @@ def display_tone_info():
     last_displayed = "tone"
 
 
+def display_presets_info():
+    """Presets screen: name of the preset matching the real gains, or 'User'."""
+    global last_displayed
+    name = active_tone_preset() if get_tone_gains() is not None else None
+    # Name without accents / non-displayable characters, truncated to 6 (swap() pads)
+    show("User" if name is None else _NOT_DISPLAYABLE_RE.sub("", _strip_accents(name))[:6])
+    last_displayed = "presets"
+
+
+def display_current_tone_screen():
+    """Tone or presets screen, whichever was chosen last (settings.json)."""
+    if settings.get("tone_screen") == "presets":
+        display_presets_info()
+    else:
+        display_tone_info()
+
+
+def toggle_tone_screen():
+    """Long OK on the tone / presets screen: switch between the two. The choice
+    is remembered in settings.json."""
+    settings["tone_screen"] = "tone" if settings.get("tone_screen") == "presets" else "presets"
+    write_settings()
+    display_current_tone_screen()
+
+
 def show_screen(draw):
     """Show a screen on request of the web page: wake the display first, and
     leave a scrolling message alone."""
@@ -2085,9 +2148,9 @@ def show_screen(draw):
 
 
 def return_to_volume_screen():
-    """The web page was closed: leave the tone / loudness screen it was
+    """The web page was closed: leave the tone / presets / loudness screen it was
     driving. Anything else on the display (volume, clock, message) is left alone."""
-    if (ENABLE_DISPLAY and last_displayed in ("tone", "loudness")
+    if (ENABLE_DISPLAY and last_displayed in ("tone", "presets", "loudness")
             and not display_is_off and not scroll_active()):
         display_volume_info()
 
@@ -2192,13 +2255,14 @@ async def display_manager_loop():
 
 async def blink_loop():
     """1 s tick, aligned on the monotonic clock, that redraws the volume
-    screen while an indicator must blink. The phase itself comes from
-    blink_on() at draw time. Using monotonic is fine here: nothing on screen
+    screen while an indicator (or the half dB dot) must blink. The phase
+    itself comes from blink_on() at draw time. Using monotonic is fine here: nothing on screen
     depends on the wall clock, only the alternating pattern does."""
     while True:
         await asyncio.sleep(1.0 - time.monotonic() % 1.0)
 
         blinking = (current_config_external
+                    or half_db_dot_blinks
                     or (ENABLE_AUTO_SWITCH and not auto_switch_enabled)
                     or (ENABLE_AUTO_POWEROFF and not auto_power_enabled))
 
@@ -2213,17 +2277,13 @@ async def blink_loop():
 async def clock_loop():
     """Refresh the clock while the display is in clock mode.
 
-    PERF: the display only shows HHh MM, so the loop wakes once a minute,
-    aligned on the wall clock (time.time(), not time.monotonic()), exactly
-    when the minute changes. sleep_display() already draws the clock
-    immediately when entering clock mode, so nothing waits for the next
-    minute. draw_clock() still compares the formatted string with the last
-    one drawn and skips the TM1637 write if it has not changed.
+    1 s tick, aligned on the monotonic clock like blink_loop(), for the blinking
+    dash. A new minute therefore shows within one second.
 
     The `not shutting_down` guard prevents the clock from overwriting the
     HALT message that shutdown_system() has just displayed."""
     while True:
-        await asyncio.sleep(60.0 - time.time() % 60.0 + 0.05)
+        await asyncio.sleep(1.0 - time.monotonic() % 1.0)
         if (display_is_off and last_displayed == "clock"
                 and not scroll_active() and not shutting_down):
             draw_clock()
@@ -2568,10 +2628,12 @@ def handle_arrow_keys(key):
                   first press (see tone_step). Each gain stops at ±TONE_MAX_DB
                   on its own, the other one keeps moving until it reaches its
                   limit too. (no-op if the three tone filters are not ready)
+      presets   : UP / DOWN = next / previous preset (FLAT excluded, wraps
+                  around). LEFT / RIGHT do nothing.
       loudness  : UP/DOWN = loudness ±step (Loudness is optional; the keys
                   do nothing while it is disabled; short ENTER enables /
                   disables it, see toggle_loudness)
-      any other : opens the tone screen
+      any other : opens the tone or presets screen (the one chosen last)
     """
     up, down = KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN']
 
@@ -2612,23 +2674,34 @@ def handle_arrow_keys(key):
         apply_tone_processing()
         display_tone_info()
 
+    elif last_displayed == "presets":
+        if key == up:
+            cycle_preset(+1)
+        elif key == down:
+            cycle_preset(-1)
+        # LEFT / RIGHT: nothing
+
     else:
-        display_tone_info()
+        display_current_tone_screen()
 
 
 def handle_enter_press(screen):
     """Short ENTER press.
-    - volume screen: opens the tone screen, like the arrow keys (nothing is
-      changed yet).
+    - volume screen: opens the tone or presets screen (the one chosen last),
+      like the arrow keys (nothing is changed yet).
     - tone screen: bass and treble are ALL set to 0, or ALL restored to their
       previous values if they are already all at 0.
       No-op if the three tone filters are not ready.
+    - presets screen: FLAT <-> previous preset (see toggle_flat_preset).
     - loudness screen: enable / disable the loudness (bypass in the pipeline)."""
     if screen == "volume":
-        display_tone_info()
+        display_current_tone_screen()
         return
     if screen == "loudness":
         toggle_loudness()
+        return
+    if screen == "presets":
+        toggle_flat_preset()
         return
     if screen != "tone" or not tone_filters_ready(config_active):
         return
@@ -2779,7 +2852,8 @@ async def remote_events(device):
                             volume_repeat_count = 0
                             current_volume = change_volume_from_key(key, current_volume)
 
-                    elif ENABLE_DISPLAY and key in ARROW_KEYS:
+                    elif ENABLE_DISPLAY and key in ARROW_KEYS and last_displayed != "presets":
+                        # No fast repeat on the presets screen: one press = one preset
                         arrow_repeat_count += 1
                         if arrow_repeat_count >= 5:
                             arrow_repeat_count = 0
@@ -2819,12 +2893,15 @@ async def remote_events(device):
                         key_hold_counter += 1
                         if key_hold_counter == 15:
                             # ENTER long:
-                            #   volume or tone -> Loudness
-                            #   loudness       -> Volume
-                            if enter_display_at_press in ("volume", "tone"):
+                            #   volume          -> Loudness
+                            #   loudness        -> Volume
+                            #   tone / presets  -> the other one (remembered)
+                            if enter_display_at_press == "volume":
                                 display_loudness_info()
                             elif enter_display_at_press == "loudness":
                                 display_volume_info()
+                            elif enter_display_at_press in ("tone", "presets"):
+                                toggle_tone_screen()
 
                 elif attrib.keystate == 0:  # Key released
 
@@ -2909,7 +2986,7 @@ def set_tone_gains(bass, treble):
         treble_p["gain"] = treble
         apply_tone_processing()
 
-    show_screen(display_tone_info)      # like the arrow keys
+    show_screen(display_current_tone_screen)      # like the arrow keys
     return True
 
 
@@ -3011,6 +3088,57 @@ def active_tone_preset():
     return next((name for name in presets if same(name)), None)
 
 
+FLAT_NAME = "Flat"
+last_preset = None      # preset left by the short OK (memory only, not saved)
+
+
+def select_preset(name):
+    """Apply a preset (same path as the web page). The caller writes the settings.
+    Returns False if the preset does not exist or the tone filters are not ready."""
+    global last_preset
+    item = settings["tone_presets"].get(name)
+    if item is None:
+        return False
+    previous = settings["tone_active"]
+    settings["tone_active"] = name          # before set_tone_gains: the redraw reads it
+    if not set_tone_gains(item["bass"], item["treble"]):
+        settings["tone_active"] = previous
+        return False
+    if name != FLAT_NAME:
+        last_preset = name
+    return True
+
+
+def cycle_preset(direction):
+    """UP / DOWN on the presets screen: next / previous preset, FLAT excluded.
+    From FLAT or from manual gains: UP goes to the first preset, DOWN to the last."""
+    names = [n for n in settings["tone_presets"] if n != FLAT_NAME]
+    if not names:
+        return
+    current = active_tone_preset()
+    if current in names:
+        target = names[(names.index(current) + direction) % len(names)]
+    else:                                   # FLAT or manual gains
+        target = names[0] if direction > 0 else names[-1]
+    if select_preset(target):
+        write_settings()
+
+
+def toggle_flat_preset():
+    """Short OK on the presets screen: FLAT <-> previous preset.
+    No previous preset in memory (e.g. just after a start): nothing."""
+    global last_preset
+    current = active_tone_preset()
+    if current == FLAT_NAME:
+        if last_preset in settings["tone_presets"] and select_preset(last_preset):
+            write_settings()
+        return                              # no previous preset: nothing
+    if current is not None:
+        last_preset = current
+    if select_preset(FLAT_NAME):
+        write_settings()
+
+
 def _json_reply(status, obj):
     return status, "application/json", json.dumps(obj).encode("utf-8")
 
@@ -3046,10 +3174,8 @@ async def _web_route(method, path, body):
                     name = data.get("name")
                     if name not in presets:
                         return _json_reply(404, {"ok": False, "error": "preset not found"})
-                    item = presets[name]
-                    if not set_tone_gains(item["bass"], item["treble"]):
+                    if not select_preset(name):
                         return _json_reply(409, {"ok": False, "error": "tone filters are not available in the active config"})
-                    settings["tone_active"] = name
                 elif action == "save":
                     name = str(data.get("name", "")).strip()[:32]
                     if not name:
@@ -3074,7 +3200,7 @@ async def _web_route(method, path, body):
                 elif action == "rename":
                     old_name = data.get("old_name")
                     name = str(data.get("name", "")).strip()[:32]
-                    if old_name in ("Neutral", "Voice", "Clear", "Dark"):
+                    if old_name in (FLAT_NAME, "Voice", "Clear", "Dark"):
                         return _json_reply(400, {"ok": False, "error": "built-in preset names cannot be changed"})
                     if old_name not in presets or not name:
                         return _json_reply(400, {"ok": False, "error": "invalid preset name"})
@@ -3085,13 +3211,13 @@ async def _web_route(method, path, body):
                         settings["tone_active"] = name
                 elif action == "delete":
                     name = data.get("name")
-                    if name in ("Neutral", "Voice", "Clear", "Dark"):
+                    if name in (FLAT_NAME, "Voice", "Clear", "Dark"):
                         return _json_reply(400, {"ok": False, "error": "built-in presets cannot be deleted"})
                     if name not in presets:
                         return _json_reply(404, {"ok": False, "error": "preset not found"})
                     del presets[name]
                     if settings["tone_active"] == name:
-                        settings["tone_active"] = "Neutral"
+                        settings["tone_active"] = FLAT_NAME
                         set_tone_gains(0, 0)
                 else:
                     return _json_reply(400, {"ok": False, "error": "unknown action"})

@@ -44,8 +44,10 @@
   #topbar { height:44px; flex-shrink:0; display:flex; align-items:center; justify-content:center; background:var(--bar); border-bottom:1px solid var(--line); padding:0 24px; }
   h1 { font-size:.92rem; font-weight:500; margin:0; letter-spacing:.01em; }
   #main { flex:1; display:flex; align-items:center; justify-content:center; padding:max(16px,env(safe-area-inset-top)) 72px max(16px,env(safe-area-inset-bottom)); }
-  #layout { width:min(100%,960px); display:grid; grid-template-columns:minmax(220px,550px) minmax(180px,1fr); align-items:center; gap:clamp(24px,4.5vw,56px); }
-  #control { position:relative; width:min(100%,70vh,550px); aspect-ratio:1; justify-self:center; }
+  #layout { --d:min(60vh,480px); width:min(100%,1000px); display:grid; grid-template-columns:minmax(220px,480px) minmax(180px,1fr); align-items:start; gap:0 clamp(24px,4.5vw,56px); }
+  #left { display:contents; }
+  #control { grid-column:1; grid-row:1; position:relative; width:min(100%,var(--d)); aspect-ratio:1; justify-self:center; }
+  #loudbox { grid-column:1; grid-row:2; width:min(100%,var(--d)); justify-self:center; margin-top:28px; padding-top:18px; border-top:1px solid var(--line); }
   #area { position:absolute; inset:0; border-radius:50%; background:var(--area); box-shadow:0 3px 15px rgba(0,0,0,.1); touch-action:none; transition:box-shadow 1s cubic-bezier(.18,0,0,1); }
   #area::after { content:""; position:absolute; inset:-1px; border-radius:50%; border:1px solid var(--line); pointer-events:none; }
   #control.drag #area,#control.drag .lbl { transition:none; }
@@ -61,25 +63,28 @@
   #dot { position:absolute; left:50%; top:50%; width:60px; height:60px; margin:-30px 0 0 -30px; border-radius:50%; background:var(--dot); opacity:.8; cursor:grab; touch-action:none; box-shadow:0 3px 10px rgba(0,0,0,.18); transition:box-shadow .2s ease; }
   #dot:active { cursor:grabbing; box-shadow:0 8px 20px rgba(0,0,0,.4); }
   #dot:focus-visible,button:focus-visible,input:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
-  #panel { min-width:0; display:flex; flex-direction:column; gap:10px; }
-  #presets { display:flex; flex-direction:column; gap:2px; }
+  #panel { min-width:0; display:flex; flex-direction:column; justify-content:center; grid-column:2; grid-row:1; align-self:stretch; contain:size; gap:10px; }
+  #presets { display:flex; flex-direction:column; gap:2px; flex:0 1 auto; min-height:0; overflow-y:auto; scrollbar-width:thin; padding:4px; margin:-4px; }
   .preset { border:0; border-radius:10px; background:transparent; color:var(--fg); text-align:left; padding:8px 12px; font:500 .95rem system-ui,sans-serif; cursor:pointer; }
   .preset.active { background:var(--area); box-shadow:inset 0 0 0 1px var(--line); }
-  .actions { display:flex; flex-wrap:nowrap; gap:8px; margin-top:5px; }
+  .actions { display:flex; flex-wrap:nowrap; gap:8px; margin-top:5px; flex:none; }
   button.action { border:0; border-radius:999px; padding:8px 14px; font-size:.8rem; white-space:nowrap; background:var(--area); color:var(--fg); cursor:pointer; box-shadow:inset 0 0 0 1px var(--line); }
-  #loudness { display:flex; align-items:center; gap:10px; margin-top:10px; padding-top:18px; border-top:1px solid var(--line); }
+  #loudness { display:flex; align-items:center; gap:10px; }
   .loud-toggle { display:inline-flex; align-items:center; gap:6px; font-size:.82rem; font-weight:500; cursor:pointer; white-space:nowrap; user-select:none; }
   .loud-toggle input { width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; }
 
-  #loud-slider { flex:1; min-width:72px; height:2px; accent-color:var(--accent); cursor:pointer; -webkit-appearance:none; appearance:none; background:transparent; }
-  #loud-slider::-webkit-slider-runnable-track { height:2px; border-radius:1px; background:linear-gradient(to right, var(--accent) 0%, var(--accent) var(--loud-pct, 50%), var(--line) var(--loud-pct, 50%), var(--line) 100%); }
-  #loud-slider::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:14px; height:14px; margin-top:-6px; border-radius:50%; background:var(--accent); border:0; }
-  #loud-slider::-moz-range-track { height:2px; border-radius:1px; background:var(--line); }
-  #loud-slider::-moz-range-progress { height:2px; border-radius:1px; background:var(--accent); }
-  #loud-slider::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:var(--accent); border:0; }
+  #loud-slider, #comp-slider { flex:1 1 0; min-width:40px; height:2px; accent-color:var(--accent); cursor:pointer; -webkit-appearance:none; appearance:none; background:transparent; }
+  #loud-slider::-webkit-slider-runnable-track, #comp-slider::-webkit-slider-runnable-track { height:2px; border-radius:1px; background:linear-gradient(to right, var(--accent) 0%, var(--accent) var(--loud-pct, 50%), var(--line) var(--loud-pct, 50%), var(--line) 100%); }
+  #loud-slider::-webkit-slider-thumb, #comp-slider::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:14px; height:14px; margin-top:-6px; border-radius:50%; background:var(--accent); border:0; }
+  #loud-slider::-moz-range-track, #comp-slider::-moz-range-track { height:2px; border-radius:1px; background:var(--line); }
+  #loud-slider::-moz-range-progress, #comp-slider::-moz-range-progress { height:2px; border-radius:1px; background:var(--accent); }
+  #loud-slider::-moz-range-thumb, #comp-slider::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:var(--accent); border:0; }
 
-  #loud-val { min-width:54px; text-align:right; font-size:.8rem; color:var(--mut); font-variant-numeric:tabular-nums; }
-  @media(max-width:560px) { #main { align-items:flex-start; padding:16px 44px max(16px,env(safe-area-inset-bottom)); } #layout { grid-template-columns:1fr; gap:22px; width:min(100%,450px); } #control { width:min(97.5vw,52.5vh,450px); } #panel { gap:8px; } #presets { display:grid; grid-template-columns:1fr 1fr; gap:2px; } .actions { justify-content:center; } }
+  #loud-val, #comp-val { flex:0 0 auto; min-width:64px; padding-right:14px; white-space:nowrap; text-align:right; font-size:.8rem; color:var(--mut); font-variant-numeric:tabular-nums; }
+  .loud-toggle, .comp-label { flex:0 0 auto; min-width:112px; }
+  #ref, #comp { display:flex; align-items:center; gap:10px; margin-top:10px; }
+  .comp-label { font-size:.82rem; font-weight:500; white-space:nowrap; }
+  @media(max-width:560px) { #main { align-items:flex-start; padding:16px 44px max(16px,env(safe-area-inset-bottom)); } #layout { --d:min(97.5vw,52.5vh,450px); grid-template-columns:1fr; gap:0; width:min(100%,450px); } #panel { grid-column:1; grid-row:4; margin-top:22px; gap:8px; contain:none; } #presets { display:grid; grid-template-columns:1fr 1fr; gap:2px; overflow:visible; } .actions { justify-content:center; } }
   @media(prefers-reduced-motion:reduce) { #area,.lbl,#dot { transition:none; } }
 </style>
 </head>
@@ -89,6 +94,7 @@
 </header>
 <div id="main">
 <div id="layout">
+  <div id="left">
   <div id="control">
     <div id="area"></div>
     <div class="lbl p top" data-a="180">Bright</div>
@@ -101,19 +107,30 @@
     <div class="lbl s se" data-a="45">High bass</div>
     <div id="dot" tabindex="0" role="slider" aria-label="Tonal balance: drag to adjust bass and treble"></div>
   </div>
-  <section id="panel">
-    <div id="presets" aria-label="Listening presets"></div>
-    <div class="actions">
-      <button class="action" id="edit" type="button">Edit list...</button>
-      <button class="action" id="save" type="button">Save new...</button>
-    </div>
+    <div id="loudbox">
     <div id="loudness" aria-label="Loudness control">
       <label class="loud-toggle" for="loud-enabled">
         <input id="loud-enabled" type="checkbox">
         <span>Loudness</span>
       </label>
-      <input id="loud-slider" type="range" min="-50" max="-10" step="5" value="-25" aria-label="Loudness reference level">
+    </div>
+    <div id="ref" aria-label="Loudness reference level">
+      <span class="comp-label">Reference level</span>
+      <input id="loud-slider" type="range" min="-50" max="-10" step="2.5" value="-25" aria-label="Loudness reference level">
       <span id="loud-val">−25 dB</span>
+    </div>
+    <div id="comp" aria-label="Loudness compensation">
+      <span class="comp-label">Compensation</span>
+      <input id="comp-slider" type="range" min="0" max="100" step="10" value="100" aria-label="Loudness compensation">
+      <span id="comp-val">Full</span>
+    </div>
+    </div>
+  </div>
+  <section id="panel">
+    <div id="presets" aria-label="Listening presets"></div>
+    <div class="actions">
+      <button class="action" id="edit" type="button">Edit list...</button>
+      <button class="action" id="save" type="button">Save new...</button>
     </div>
   </section>
 </div>
@@ -284,11 +301,16 @@ const loudBoxEl     = document.getElementById("loudness");
 const loudEnabledEl = document.getElementById("loud-enabled");
 const loudSliderEl  = document.getElementById("loud-slider");
 const loudValEl     = document.getElementById("loud-val");
-let loudMin = -50, loudMax = -10, loudStep = 5;
+let loudMin = -50, loudMax = -10, loudStep = 2.5;
 let loudReady = true, loudEnabled = false, loudLevel = -25;
 let loudLastSent = 0, loudTimer = null;
+const refBoxEl     = document.getElementById("ref");
+const compBoxEl    = document.getElementById("comp");
+const compSliderEl = document.getElementById("comp-slider");
+const compValEl    = document.getElementById("comp-val");
+let compMin = 0, compMax = 100, compStep = 10, compLevel = 100;
 
-const fmtDb = v => Math.round(v) + " dB";
+const fmtDb = v => (Math.round(v * 10) / 10) + " dB";
 
 function renderLoudness() {
   loudEnabledEl.checked = loudEnabled;
@@ -299,17 +321,28 @@ function renderLoudness() {
   loudEnabledEl.disabled = !loudReady;
   loudSliderEl.disabled = !loudReady || !loudEnabled;
   loudBoxEl.style.opacity = loudReady ? "1" : ".45";
+  refBoxEl.style.opacity = loudReady ? "1" : ".45";
   loudValEl.style.opacity = loudEnabled ? "1" : ".5";
   loudValEl.textContent = fmtDb(loudLevel);
   const pct = loudMax > loudMin
     ? ((loudLevel - loudMin) / (loudMax - loudMin)) * 100
     : 0;
   loudSliderEl.style.setProperty("--loud-pct", pct.toFixed(2) + "%");
+  compSliderEl.min = String(compMin);
+  compSliderEl.max = String(compMax);
+  compSliderEl.step = String(compStep);
+  compSliderEl.value = String(compLevel);
+  compSliderEl.disabled = !loudReady || !loudEnabled;
+  compBoxEl.style.opacity = loudReady ? "1" : ".45";
+  compValEl.style.opacity = loudEnabled ? "1" : ".5";
+  compValEl.textContent = compLevel >= compMax ? "Full" : String(Math.min(9, Math.round(compLevel / 10)));
+  const cpct = compMax > compMin ? ((compLevel - compMin) / (compMax - compMin)) * 100 : 0;
+  compSliderEl.style.setProperty("--loud-pct", cpct.toFixed(2) + "%");
 }
 
 function sendLoudness() {
   const now = Date.now();
-  const payload = JSON.stringify({ enabled: loudEnabled, level: Number(loudLevel) });
+  const payload = JSON.stringify({ enabled: loudEnabled, level: Number(loudLevel), comp: Number(compLevel) });
   const go = () => {
     loudLastSent = Date.now();
     fetch(LOUDNESS_URL, {
@@ -337,6 +370,13 @@ loudSliderEl.addEventListener("input", () => {
   sendLoudness();
 });
 
+compSliderEl.addEventListener("input", () => {
+  markBusy();
+  compLevel = Math.max(compMin, Math.min(compMax, Number(compSliderEl.value)));
+  renderLoudness();
+  sendLoudness();
+});
+
 async function loadLoudness() {
   try {
     const r = await fetch(LOUDNESS_URL);
@@ -350,6 +390,10 @@ async function loadLoudness() {
     if (typeof s.level === "number") {
       loudLevel = Math.max(loudMin, Math.min(loudMax, s.level));
     }
+    if (typeof s.comp_min === "number") compMin = s.comp_min;
+    if (typeof s.comp_max === "number") compMax = s.comp_max;
+    if (typeof s.comp_step === "number" && s.comp_step > 0) compStep = s.comp_step;
+    if (typeof s.comp === "number") compLevel = Math.max(compMin, Math.min(compMax, s.comp));
     renderLoudness();
   } catch (e) {}
 }

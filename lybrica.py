@@ -241,7 +241,15 @@ WAKE_DISPLAY_DELAY = 30     # Seconds the display stays on after a key press tha
 
 # ---------------------- Remote control ----------------------
 
+# Name of the remote on Debian. Rewritten by the installer or set manually.
 REMOTE_NAME = "HID Remote01 Keyboard"
+
+# (auto-selection below - do not edit)
+# On PiCorePlayer the name is fixed; the Debian value above
+# is ignored on that platform.
+REMOTE_NAME_PCP = "pCP BLE HID Keyboard"
+if os.path.isdir(PCP_DIR):
+    REMOTE_NAME = REMOTE_NAME_PCP
 
 KEY_BINDINGS = {
     'VOLUMEDOWN':    'KEY_VOLUMEDOWN',

@@ -1,4 +1,4 @@
-# Lybrica V2.6
+# Lybrica V2.7
 # Copyright (c) 2026 Domenico GUERRA
 #
 # Portions of this file (circular Tone control logic) are adapted from Beocreate 2:
@@ -221,7 +221,8 @@ SIGNAL_ON_DB = -60.0    # above which audio is considered present on a probed in
 
 CLK, DIO = 23, 24           # TM1637 display pins
 
-VOLUME_DIGITS = 3           # Volume screen: 4 = "-45.5" (label of 2 characters, tenth shown)
+VOLUME_DIGITS = 4           # Volume screen: 4 = "-45" (whole dB) / "-45.5" (half dB)
+                            #                    (label of 2 characters)
                             #                3 = "-45" / "-45." (label of 3 characters; the
                             #                    decimal point after the units marks the half dB)
 if VOLUME_DIGITS not in (3, 4):
@@ -251,8 +252,8 @@ KEY_BINDINGS = {
     'NEXTSONG':      'KEY_NEXTSONG',     # Next (short) / fast-forward (long) - LMS
     'UP':            'KEY_UP',           # Tone: Bass +0.5 dB. Loudness: +. Presets: next preset
     'DOWN':          'KEY_DOWN',         # Tone: Bass -0.5 dB. Loudness: -. Presets: previous preset
-    'LEFT':          'KEY_LEFT',         # Tone: Treble -0.5 dB. Presets: nothing
-    'RIGHT':         'KEY_RIGHT',        # Tone: Treble +0.5 dB. Presets: nothing
+    'LEFT':          'KEY_LEFT',         # Tone: Treble -0.5 dB. Loudness: compensation -10 %. Presets: nothing
+    'RIGHT':         'KEY_RIGHT',        # Tone: Treble +0.5 dB. Loudness: compensation +10 %. Presets: nothing
     'POWER':         'KEY_POWER',        # Long: toggle relay (needs ENABLE_AUTO_POWEROFF)
                                          # Very long: shutdown (always)
     'ENTER':         'KEY_ENTER',        # Short: volume screen -> last chosen tone / presets screen
@@ -321,6 +322,9 @@ BASS_FILTER = "L_Bass"
 TREBLE_FILTER = "L_Treble"
 COMP_FILTER = "L_Compensation"
 LOUDNESS_FILTER = "L_Loudness"
+LOUDNESS2_FILTER = "L_Loudness2"   # second loudness stage (optional): its reference_level is
+LOUDNESS2_OFFSET = -20.0           # ALWAYS LOUDNESS_FILTER's reference_level + this offset (dB)
+LOUDNESS_FILTERS = (LOUDNESS_FILTER, LOUDNESS2_FILTER)
 
 # ---------------------------------------------------------------------
 #  INTERNAL - DO NOT EDIT
@@ -342,7 +346,13 @@ ARROW_KEYS = (KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN'],
               KEY_BINDINGS['RIGHT'], KEY_BINDINGS['LEFT'])
 
 LOUDNESS_MIN, LOUDNESS_MAX = -50, -10   # dB
-LOUDNESS_STEP = 5                       # dB per key press
+LOUDNESS_STEP = 2.5                     # dB per key press
+
+# Loudness compensation: scales high_boost and low_boost of BOTH loudness filters
+LOUDNESS_COMP_MIN, LOUDNESS_COMP_MAX = 0, 100   # %
+LOUDNESS_COMP_STEP = 10                         # % per key press / slider step
+LOUDNESS_COMP_FULL_LABEL = "F"                  # shown instead of 100 on the display (1 character)
+LOUDNESS_BOOST_BASE_DB = {"high_boost": 4.2, "low_boost": 12.0}   # boost (dB) at 100 %
 
 # Files. On piCorePlayer, both are on the persistent partition.
 CONFIG_DIR = (PCP_DIR if os.path.isdir(PCP_DIR) else os.path.expanduser("~")) + "/camilladsp/configs/"
@@ -590,10 +600,10 @@ def tone_param(config, filt, name):
 
 def loudness_steps(config):
     """Pipeline Filter steps (bypassed or not) that contain the loudness filter."""
-    name = LOUDNESS_FILTER
     return [step for step in (config.get("pipeline") or [])
             if isinstance(step, dict) and step.get("type") == "Filter"
-            and isinstance(step.get("names"), list) and name in step["names"]]
+            and isinstance(step.get("names"), list)
+            and any(name in step["names"] for name in LOUDNESS_FILTERS)]
 
 
 def loudness_state(config):
@@ -618,7 +628,67 @@ def loudness_ref(config):
 def loudness_switchable(config):
     """True if every step holding the loudness filter holds nothing else."""
     steps = loudness_steps(config)
-    return bool(steps) and all(step["names"] == [LOUDNESS_FILTER] for step in steps)
+    return bool(steps) and all(set(step["names"]) <= set(LOUDNESS_FILTERS) for step in steps)
+
+
+def sync_loudness2(filters):
+    """Put the reference_level of the second loudness filter at LOUDNESS2_OFFSET dB
+    from the first one's. True if its value changed. Does nothing (False) when
+    either filter, or the first one's level, is missing."""
+    p1 = filter_params(filters, LOUDNESS_FILTER)
+    p2 = filter_params(filters, LOUDNESS2_FILTER)
+    if p1 is None or p2 is None or p1.get("reference_level") is None:
+        return False
+    level2 = clamp(p1["reference_level"] + LOUDNESS2_OFFSET, -100.0, 20.0)
+    if p2.get("reference_level") == level2:
+        return False
+    p2["reference_level"] = level2
+    return True
+
+
+def loudness_comp(config):
+    """Compensation in % (multiple of LOUDNESS_COMP_STEP), read from the boosts
+    of the first loudness filter, each relative to its own 100 % value.
+    100 if no boost is set. None if the loudness is not in the pipeline."""
+    if loudness_state(config) is None:
+        return None
+    params = filter_params(config.get("filters"), LOUDNESS_FILTER)
+    if params is None:
+        return None
+    ratios = [params[k] / base for k, base in LOUDNESS_BOOST_BASE_DB.items()
+              if isinstance(params.get(k), (int, float))]
+    if not ratios:
+        return LOUDNESS_COMP_MAX
+    pct = round(max(ratios) * 100 / LOUDNESS_COMP_STEP) * LOUDNESS_COMP_STEP
+    return clamp(pct, LOUDNESS_COMP_MIN, LOUDNESS_COMP_MAX)
+
+
+def set_loudness_comp(filters, pct):
+    """Set high_boost / low_boost of both loudness filters to pct % of their
+    own base value (in place). True if a value changed."""
+    changed = False
+    for name in LOUDNESS_FILTERS:
+        params = filter_params(filters, name)
+        if params is None:
+            continue
+        for key, base in LOUDNESS_BOOST_BASE_DB.items():
+            boost = round(base * pct / 100.0, 2)
+            if params.get(key) != boost:
+                params[key] = boost
+                changed = True
+    return changed
+
+
+def change_loudness_comp(direction):
+    """LEFT / RIGHT on the loudness screen: compensation -/+ one step."""
+    old = loudness_comp(config_active)
+    if old is None:
+        return
+    new = clamp(old + direction * LOUDNESS_COMP_STEP, LOUDNESS_COMP_MIN, LOUDNESS_COMP_MAX)
+    if new != old and set_loudness_comp(config_active["filters"], new):
+        _push_filters(LOUDNESS_FILTERS)
+        log.info("[LOUDNESS] compensation %s %%", new)
+    display_loudness_info()
 
 
 def set_loudness_enabled(config, on):
@@ -657,6 +727,7 @@ def get_all_tone_params():
         "treble":   treble,
         "loudness":    loudness_ref(config_active),
         "loudness_on": loudness_state(config_active),
+        "loudness_comp": loudness_comp(config_active),
     }
 
 
@@ -845,6 +916,9 @@ def save_audio_settings(config, write=True):
         ref = loudness_ref(config)
         if ref is not None:
             entry["loudness_ref"] = ref
+        comp = loudness_comp(config)
+        if comp is not None:
+            entry["loudness_comp"] = comp
         on = loudness_state(config)
         if on is not None:
             entry["loudness_on"] = on
@@ -871,6 +945,10 @@ def apply_saved_values(filters, saved):
         params = filter_params(filters, LOUDNESS_FILTER)
         if "loudness_ref" in saved and params is not None:
             params["reference_level"] = saved["loudness_ref"]
+        if isinstance(saved.get("loudness_comp"), (int, float)) and params is not None:
+            set_loudness_comp(filters, clamp(saved["loudness_comp"],
+                                             LOUDNESS_COMP_MIN, LOUDNESS_COMP_MAX))
+    sync_loudness2(filters)     # second loudness stage always LOUDNESS2_OFFSET dB below the first
 
 
 def apply_saved_loudness_state(config, saved):
@@ -907,8 +985,8 @@ def init_tone():
         apply_tone_processing()
         # apply_tone_processing only pushes the tone filters: the saved
         # loudness level and enabled state must be pushed too.
-        if saved and "loudness_ref" in saved and loudness_state(config_active) is not None:
-            _push_filters((LOUDNESS_FILTER,))
+        if loudness_state(config_active) is not None:
+            _push_filters(LOUDNESS_FILTERS)
         if loudness_changed:
             _push_pipeline()
 
@@ -1999,7 +2077,8 @@ def get_config_display_label(width=2):
 def display_volume_info(current_volume=None, is_muted=None):
     """Show the config label and the volume, right aligned.
 
-    VOLUME_DIGITS = 4: label (2 chars), separator, volume "45.5" (3 chars).
+    VOLUME_DIGITS = 4: label (2 chars), separator, volume "45" (whole dB) or
+                       "45.5" (half dB: point after the units + 5).
     VOLUME_DIGITS = 3: label (3 chars), separator, volume "45" (2 chars); the
                        decimal point after the units blinks to mark the half dB
                        (-45.5).
@@ -2040,7 +2119,7 @@ def display_volume_info(current_volume=None, is_muted=None):
         # Nearest 0.5 dB, limited to 99.5 (only 2 integer digits)
         halves = min(int(abs(current_volume) * 2 + 0.5), 199)
         whole, half = divmod(halves, 2)
-        digits = f"{whole:02d}" + (str(5 if half else 0) if VOLUME_DIGITS == 4 else "")
+        digits = f"{whole:02d}" + (("5" if half else " ") if VOLUME_DIGITS == 4 else "")
     volume_str = f"{config_label} {digits}"
 
     segs = encode_string_extended(tm, volume_str)
@@ -2048,7 +2127,7 @@ def display_volume_info(current_volume=None, is_muted=None):
     # Decimal point after the units: fixed with 4 digits; with 3 digits it marks
     # a half dB, blinking. `half` stays 0 while the volume is blanked (mute).
     half_db_dot_blinks = VOLUME_DIGITS == 3 and bool(half)
-    if ((VOLUME_DIGITS == 4 and not blank_volume_when_mute)
+    if ((VOLUME_DIGITS == 4 and half)
             or (half_db_dot_blinks and blink_on())):
         segs[label_len + 2] |= 0x80
 
@@ -2161,7 +2240,25 @@ def display_loudness_info():
     if p['loudness_on'] is False:
         show("LDNOFF")
     else:
-        show(f"LDN{fmt_loudness(p['loudness'])}")
+        lvl, comp = p['loudness'], p['loudness_comp']
+        half = False
+        if lvl is None:
+            lvl_s = "--"
+        else:
+            whole, half = divmod(int(round(abs(lvl) * 2)), 2)    # level in steps of 0.5 dB
+            lvl_s = f"{whole:02d}"
+        if comp is None:
+            comp_s = "-"
+        elif comp >= LOUDNESS_COMP_MAX:
+            comp_s = LOUDNESS_COMP_FULL_LABEL       # 100 %: F
+        else:
+            comp_s = str(clamp(round(comp / 10), 0, 9))     # tens of %: 0 .. 9 (90 %)
+        # "L-25c7" / "L-22.c7" (half dB: DP after the level), "c" = compensation
+        segs = encode_string_extended(tm, "L-" + lvl_s + " " + comp_s)
+        segs[4] = 0x58                  # small "c" (segments D+E+G), not the capital C
+        if half:
+            segs[3] |= 0x80             # DP: the level ends in .5 dB
+        tm.write(swap(segs))
     last_displayed = "loudness"
 
 
@@ -2639,17 +2736,20 @@ def handle_arrow_keys(key):
 
     if last_displayed == "loudness":
         loud_filter, loud_param = LOUDNESS_FILTER, "reference_level"
-        if loudness_state(config_active) and key in (up, down):
-            # LEFT / RIGHT do nothing here
-            params = config_active["filters"][loud_filter]["parameters"]
-            old_level = params.get(loud_param, 0)
-            new_level = clamp(old_level + (LOUDNESS_STEP if key == up else -LOUDNESS_STEP),
-                              LOUDNESS_MIN, LOUDNESS_MAX)
-            params[loud_param] = new_level
-            _push_filters((loud_filter,))
-            if new_level != old_level:
-                log.info("[LOUDNESS] level %s", new_level)
-            display_loudness_info()
+        if loudness_state(config_active):
+            if key in (up, down):
+                params = config_active["filters"][loud_filter]["parameters"]
+                old_level = params.get(loud_param, 0)
+                new_level = clamp(old_level + (LOUDNESS_STEP if key == up else -LOUDNESS_STEP),
+                                  LOUDNESS_MIN, LOUDNESS_MAX)
+                params[loud_param] = new_level
+                sync_loudness2(config_active["filters"])
+                _push_filters(LOUDNESS_FILTERS)
+                if new_level != old_level:
+                    log.info("[LOUDNESS] level %s", new_level)
+                display_loudness_info()
+            else:   # LEFT / RIGHT: compensation
+                change_loudness_comp(+1 if key == KEY_BINDINGS['RIGHT'] else -1)
 
     elif last_displayed == "tone":
         if not tone_filters_ready(config_active):
@@ -2852,8 +2952,8 @@ async def remote_events(device):
                             volume_repeat_count = 0
                             current_volume = change_volume_from_key(key, current_volume)
 
-                    elif ENABLE_DISPLAY and key in ARROW_KEYS and last_displayed != "presets":
-                        # No fast repeat on the presets screen: one press = one preset
+                    elif ENABLE_DISPLAY and key in ARROW_KEYS and last_displayed not in ("presets", "loudness"):
+                        # No fast repeat on the presets and loudness screens: one press = one step
                         arrow_repeat_count += 1
                         if arrow_repeat_count >= 5:
                             arrow_repeat_count = 0
@@ -2994,6 +3094,7 @@ def get_loudness_status():
     """Return current loudness state for GET /api/loudness."""
     state = loudness_state(config_active)
     ref = loudness_ref(config_active)
+    comp = loudness_comp(config_active)
     default_level = clamp(
         round(((LOUDNESS_MIN + LOUDNESS_MAX) / 2) / LOUDNESS_STEP) * LOUDNESS_STEP,
         LOUDNESS_MIN,
@@ -3007,18 +3108,24 @@ def get_loudness_status():
         "min": LOUDNESS_MIN,
         "max": LOUDNESS_MAX,
         "step": LOUDNESS_STEP,
+        "comp": comp if comp is not None else LOUDNESS_COMP_MAX,
+        "comp_min": LOUDNESS_COMP_MIN,
+        "comp_max": LOUDNESS_COMP_MAX,
+        "comp_step": LOUDNESS_COMP_STEP,
     }
 
 
-def set_loudness_api(enabled=None, level=None):
-    """Apply loudness enabled state and/or reference level from the web API."""
+def set_loudness_api(enabled=None, level=None, comp=None):
+    """Apply loudness enabled state, reference level and/or compensation."""
     touch_activity()
     if loudness_state(config_active) is None:
         return False, "loudness filter is not available in the active config"
 
-    loud_p = filter_params(config_active.get("filters"), LOUDNESS_FILTER)
+    filters = config_active.get("filters")
+    loud_p = filter_params(filters, LOUDNESS_FILTER)
     old_level = loudness_ref(config_active)
     old_state = loudness_state(config_active)
+    old_comp = loudness_comp(config_active)
     level_changed = False
     state_changed = False
 
@@ -3032,6 +3139,20 @@ def set_loudness_api(enabled=None, level=None):
         lvl = clamp(round(lvl / LOUDNESS_STEP) * LOUDNESS_STEP, LOUDNESS_MIN, LOUDNESS_MAX)
         if loud_p.get("reference_level") != lvl:
             loud_p["reference_level"] = lvl
+            level_changed = True
+        if sync_loudness2(filters):
+            level_changed = True
+
+    if comp is not None:
+        try:
+            c = float(comp)
+        except (TypeError, ValueError):
+            return False, "invalid compensation"
+        if not math.isfinite(c):
+            return False, "invalid compensation"
+        c = clamp(round(c / LOUDNESS_COMP_STEP) * LOUDNESS_COMP_STEP,
+                  LOUDNESS_COMP_MIN, LOUDNESS_COMP_MAX)
+        if set_loudness_comp(filters, c):
             level_changed = True
 
     if enabled is not None:
@@ -3047,24 +3168,30 @@ def set_loudness_api(enabled=None, level=None):
 
     try:
         if level_changed:
-            _push_filters((LOUDNESS_FILTER,))
+            _push_filters(LOUDNESS_FILTERS)
         if state_changed:
             _push_pipeline()
     except Exception as e:
         if level_changed:
-            loud_p["reference_level"] = old_level
+            if old_level is not None:
+                loud_p["reference_level"] = old_level
+            sync_loudness2(filters)
+            if old_comp is not None:
+                set_loudness_comp(filters, old_comp)
         if state_changed:
             set_loudness_enabled(config_active, old_state)
         return False, str(e)
 
     if level_changed:
-        log.info("[LOUDNESS] level %s", lvl)
+        log.info("[LOUDNESS] level %s, compensation %s %%",
+                 loudness_ref(config_active), loudness_comp(config_active))
     if state_changed:
         log.info("[LOUDNESS] %s", "ON" if enabled else "OFF")
     save_audio_settings(config_active)
 
     show_screen(display_loudness_info)
     return True, None
+
 
 def active_tone_preset():
     """Name of the preset that matches the tone gains in use right now, or None.
@@ -3259,6 +3386,7 @@ async def _web_route(method, path, body):
             ok, err = set_loudness_api(
                 enabled=data.get("enabled") if "enabled" in data else None,
                 level=data.get("level") if "level" in data else None,
+                comp=data.get("comp") if "comp" in data else None,
             )
             if not ok:
                 status = 409 if "not available" in (err or "") or "cannot be bypassed" in (err or "") else 400

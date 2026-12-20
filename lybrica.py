@@ -1933,20 +1933,20 @@ _last_clock_str = None          # Last (text, blink phase) drawn by draw_clock()
                                 # before the first draw after the screen has been
                                 # used for something else (see sleep_display).
 
-
 def draw_clock():
-    """Draw HH.MM.SS, left aligned, the two dots fixed (no blinking). Writes only
-    when the time changes, so a redraw does not hit the TM1637 bus for nothing."""
+    """Draw HH--MM on the 6 positions. The two dashes blink alternately
+    (first one, then the other, every second). Writes only when the time or
+    the blink phase changes."""
     global _last_clock_str
-    clock_str = time.strftime("%H%M%S")
-    if clock_str == _last_clock_str:
+    clock_str = time.strftime("%H  %M")      # HH, 2 positions for the dashes, MM
+    phase = blink_on()
+    if (clock_str, phase) == _last_clock_str:
         return
-    _last_clock_str = clock_str
+    _last_clock_str = (clock_str, phase)
     segs = tm.encode_string(clock_str)
-    segs[1] |= 0x80                 # DP after the hours:   "12."
-    segs[3] |= 0x80                 # DP after the minutes: "12.34."
+    segs[2] = 0x40 if phase else 0x00        # 1st dash (segment G)
+    segs[3] = 0x00 if phase else 0x40        # 2nd dash, opposite phase
     tm.write(swap(segs))
-
 
 def sleep_display():
     """Called when the display should sleep (silence + no key press): shows the

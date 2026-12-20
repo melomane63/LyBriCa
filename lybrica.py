@@ -2954,7 +2954,7 @@ async def remote_events(device):
 
                     if key in VOLUME_KEYS and is_volume_key_held:
                         volume_repeat_count += 1
-                        if volume_repeat_count >= (2 if key == KEY_BINDINGS['VOLUMEUP'] else 1):
+                        if volume_repeat_count >= 2:
                             volume_repeat_count = 0
                             if current_volume is None:
                                 current_volume = cdsp.volume.main_volume()

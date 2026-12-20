@@ -2876,6 +2876,7 @@ async def remote_events(device):
     home_press_time = 0.0
     home_toggled = False
     volume_repeat_count = 0
+    current_volume = None
     swallowed_key = None            # key that only woke the display: ignored until released
     while True:
         try:
@@ -2951,11 +2952,13 @@ async def remote_events(device):
 
                 elif attrib.keystate == 2:  # Key held down
 
-                    if key in VOLUME_KEYS:
+                    if key in VOLUME_KEYS and is_volume_key_held:
                         volume_repeat_count += 1
                         if volume_repeat_count >= (2 if key == KEY_BINDINGS['VOLUMEUP'] else 1):
                             volume_repeat_count = 0
-                            current_volume = change_volume_from_key(key, current_volume)
+                            if current_volume is None:
+                                current_volume = cdsp.volume.main_volume()
+                            current_volume = change_volume_from_key(key, current_volume)                                                                    
 
                     elif key in (KEY_BINDINGS['PREVIOUSSONG'], KEY_BINDINGS['NEXTSONG']):
                         key_hold_counter += 1

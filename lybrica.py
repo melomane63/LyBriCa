@@ -228,7 +228,7 @@ VOLUME_DIGITS = 4           # Volume screen: 4 = "-45" (whole dB) / "-45.5" (hal
 if VOLUME_DIGITS not in (3, 4):
     raise ValueError("VOLUME_DIGITS must be 3 or 4")
 
-TONE_STYLE = "classic"      # Tone screen: "bars"    = sign shown as a bar (low / middle / top)
+TONE_STYLE = "bars"      # Tone screen: "bars"    = sign shown as a bar (low / middle / top)
                             #              "classic" = "B-6 3T": minus sign before a negative
                             #                          value, nothing before zero or positive
 if TONE_STYLE not in ("bars", "classic"):
@@ -1927,17 +1927,16 @@ _last_clock_str = None          # Last (text, blink phase) drawn by draw_clock()
 
 
 def draw_clock():
-    """Draw HH-MM, left aligned, the dash blinking. Writes only when the time or the
-    blink phase changes, so a redraw does not hit the TM1637 bus for nothing."""
+    """Draw HH.MM.SS, left aligned, the two dots fixed (no blinking). Writes only
+    when the time changes, so a redraw does not hit the TM1637 bus for nothing."""
     global _last_clock_str
-    clock_str = time.strftime("%H %M ")
-    dot = blink_on()
-    if (clock_str, dot) == _last_clock_str:
+    clock_str = time.strftime("%H%M%S")
+    if clock_str == _last_clock_str:
         return
-    _last_clock_str = (clock_str, dot)
+    _last_clock_str = clock_str
     segs = tm.encode_string(clock_str)
-    if dot:
-        segs[2] = 0x40              # segment G, dash after the hours: "12-34"
+    segs[1] |= 0x80                 # DP after the hours:   "12."
+    segs[3] |= 0x80                 # DP after the minutes: "12.34."
     tm.write(swap(segs))
 
 
@@ -2869,7 +2868,6 @@ async def remote_events(device):
     home_press_time = 0.0
     home_toggled = False
     volume_repeat_count = 0
-    arrow_repeat_count = 0
     swallowed_key = None            # key that only woke the display: ignored until released
     while True:
         try:
@@ -2924,7 +2922,6 @@ async def remote_events(device):
                         display_volume_info(vol_state.db, is_muted)
 
                     elif ENABLE_DISPLAY and key in ARROW_KEYS:
-                        arrow_repeat_count = 0
                         handle_arrow_keys(key)
 
                     elif key == KEY_BINDINGS['BACK']:
@@ -2951,13 +2948,6 @@ async def remote_events(device):
                         if volume_repeat_count >= (2 if key == KEY_BINDINGS['VOLUMEUP'] else 1):
                             volume_repeat_count = 0
                             current_volume = change_volume_from_key(key, current_volume)
-
-                    elif ENABLE_DISPLAY and key in ARROW_KEYS and last_displayed not in ("presets", "loudness"):
-                        # No fast repeat on the presets and loudness screens: one press = one step
-                        arrow_repeat_count += 1
-                        if arrow_repeat_count >= 5:
-                            arrow_repeat_count = 0
-                            handle_arrow_keys(key)
 
                     elif key in (KEY_BINDINGS['PREVIOUSSONG'], KEY_BINDINGS['NEXTSONG']):
                         key_hold_counter += 1

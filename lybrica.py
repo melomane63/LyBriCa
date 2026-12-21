@@ -73,8 +73,9 @@ ENABLE_REMOTE         = True   # Remote control (all keys: volume, mute, LMS, BA
 ENABLE_DISPLAY        = True   # TM1637 display + ambient light sensor
                                # (the tone / loudness keys need it).
                                # When the display would normally go blank (silence,
-                               # relay off, no key press), it shows the time (HH-MM)
-                               # instead. Any key press returns to the volume screen.
+                               # relay off, no key press), it shows the time instead
+                               # (HH.MM, or binary HH MM SS: OK on the clock switches).
+                               # Any other key press returns to the volume screen.
                                # The system time zone must be set (on piCorePlayer:
                                # pCP web interface).
 ENABLE_AUTO_SWITCH    = True   # Automatic switching between the streamer (group A) and an
@@ -248,8 +249,8 @@ REMOTE_NAME = "HID Remote01 Keyboard"
 # On PiCorePlayer the name is fixed; the Debian value above
 # is ignored on that platform.
 REMOTE_NAME_PCP = "pCP BLE HID Keyboard"
-if os.path.isdir(PCP_DIR):
-    REMOTE_NAME = REMOTE_NAME_PCP
+#if os.path.isdir(PCP_DIR):
+ #   REMOTE_NAME = REMOTE_NAME_PCP
 
 KEY_BINDINGS = {
     'VOLUMEDOWN':    'KEY_VOLUMEDOWN',
@@ -893,12 +894,16 @@ def load_settings():
     tone_screen = data.get("tone_screen", "presets")
     if tone_screen not in ("tone", "presets"):
         tone_screen = "presets"
+    clock_mode = data.get("clock_mode", "digits")
+    if clock_mode not in ("digits", "binary"):
+        clock_mode = "digits"
     return {
         "configs": configs if isinstance(configs, dict) else {},
         "last_config": last_config if isinstance(last_config, dict) else {},
         "tone_presets": clean_presets,
         "tone_active": active,
         "tone_screen": tone_screen,
+        "clock_mode": clock_mode,
     }
 
 
@@ -1933,24 +1938,55 @@ _last_clock_str = None          # Last (text, blink phase) drawn by draw_clock()
                                 # before the first draw after the screen has been
                                 # used for something else (see sleep_display).
 
+def _bits_segment(v):
+    """3 bits on the horizontal segments of one position:
+    top (A) = 4, middle (G) = 2, bottom (D) = 1."""
+    return (0x01 if v & 4 else 0) | (0x40 if v & 2 else 0) | (0x08 if v & 1 else 0)
+
+
 def draw_clock():
-    """Draw HH--MM on the 6 positions. The two dashes blink alternately
-    (first one, then the other, every second). Writes only when the time or
-    the blink phase changes."""
+    """Clock, two modes (settings["clock_mode"]):
+      "digits" : _HH.MM_  (centered, dot after the hours, blinking at 1 Hz)
+      "binary" : HH MM SS in binary, each pair of positions is one number (0-63):
+                 left position = bits 5-4-3 (32 / 16 / 8), right position = bits
+                 2-1-0 (4 / 2 / 1), top to bottom. Fixed dots after the hours and
+                 the minutes.
+    Writes only when the displayed time (or the mode) changes."""
     global _last_clock_str
-    clock_str = time.strftime("%H  %M")      # HH, 2 positions for the dashes, MM
-    phase = blink_on()
-    if (clock_str, phase) == _last_clock_str:
+    mode = settings.get("clock_mode", "digits")
+    now = time.localtime()
+    dot = blink_on()                    # 1 Hz blink, not tied to the real seconds ("digits" dot)
+    key = (mode, now.tm_hour, now.tm_min,
+           now.tm_sec if mode == "binary" else dot)
+    if key == _last_clock_str:
         return
-    _last_clock_str = (clock_str, phase)
-    segs = tm.encode_string(clock_str)
-    segs[2] = 0x40 if phase else 0x00        # 1st dash (segment G)
-    segs[3] = 0x00 if phase else 0x40        # 2nd dash, opposite phase
+    _last_clock_str = key
+    if mode == "binary":
+        segs = bytearray(6)
+        for i, value in enumerate((now.tm_hour, now.tm_min, now.tm_sec)):
+            segs[2 * i] = _bits_segment(value >> 3)
+            segs[2 * i + 1] = _bits_segment(value & 7)
+        segs[1] |= 0x80                 # DP after the hours
+        segs[3] |= 0x80                 # DP after the minutes
+    else:
+        segs = tm.encode_string(" " + time.strftime("%H%M", now) + " ")   # centered
+        if dot:
+            segs[2] |= 0x80             # DP after the hours, blinking (1 Hz)
     tm.write(swap(segs))
+
+
+def toggle_clock_mode():
+    """OK on the clock: switch between digits and binary (remembered)."""
+    global _last_clock_str
+    settings["clock_mode"] = "digits" if settings.get("clock_mode") == "binary" else "binary"
+    write_settings()
+    _last_clock_str = None              # force the redraw
+    draw_clock()
+
 
 def sleep_display():
     """Called when the display should sleep (silence + no key press): shows the
-    clock (HH-MM) and keeps display_is_off True, so any key press still wakes
+    clock (HH.MM or binary) and keeps display_is_off True, so any key press still wakes
     the volume screen.
     Does nothing once the shutdown has started: the HALT message must stay."""
     global display_is_off, last_displayed, _last_clock_str
@@ -2884,13 +2920,21 @@ async def remote_events(device):
                 if event.type != evdev.ecodes.EV_KEY:
                     continue
 
+                attrib = evdev.categorize(event)
+                key = attrib.keycode
+
+                # OK while the clock is shown: switch digits / binary. The display
+                # stays on the clock, and this is not counted as activity.
+                if (attrib.keystate == 1 and display_is_off and last_displayed == "clock"
+                        and key == KEY_BINDINGS['ENTER'] and not shutting_down):
+                    toggle_clock_mode()
+                    swallowed_key = key         # the release and repeats are ignored
+                    continue
+
                 # Any key event restarts every inactivity delay. Done BEFORE
                 # the display-off test, so the key that wakes the display
                 # counts too.
                 touch_activity()
-
-                attrib = evdev.categorize(event)
-                key = attrib.keycode
 
                 if attrib.keystate == 1 and display_is_off:
                     display_volume_info()

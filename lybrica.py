@@ -248,7 +248,7 @@ REMOTE_NAME = "HID Remote01 Keyboard"
 # (auto-selection below - do not edit)
 # On PiCorePlayer the name is fixed; the Debian value above
 # is ignored on that platform.
-REMOTE_NAME_PCP = "pCP BLE HID Keyboard"
+#REMOTE_NAME_PCP = "pCP BLE HID Keyboard"
 #if os.path.isdir(PCP_DIR):
  #   REMOTE_NAME = REMOTE_NAME_PCP
 

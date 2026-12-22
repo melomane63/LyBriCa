@@ -1946,7 +1946,7 @@ def _bits_segment(v):
 
 def draw_clock():
     """Clock, two modes (settings["clock_mode"]):
-      "digits" : _HH. MM  (dot after the hours, blinking at 1 Hz)
+      "digits" : HH-MM.  (dash between hours and minutes, dot on the last minute digit blinking at 1 Hz, last position empty)
       "binary" : HH SS MM : hours and minutes in normal digits, seconds in binary
                  on the two middle positions (3 stacked bars each: top / middle /
                  bottom; left = 32 / 16 / 8, right = 4 / 2 / 1).
@@ -1965,9 +1965,10 @@ def draw_clock():
         segs[2] = _bits_segment(now.tm_sec >> 3)    # seconds, left position (32/16/8)
         segs[3] = _bits_segment(now.tm_sec & 7)     # seconds, right position (4/2/1)
     else:
-        segs = tm.encode_string(" " + time.strftime("%H", now) + " " + time.strftime("%M", now))   # _HH. MM
+        segs = tm.encode_string(time.strftime("%H", now) + " " + time.strftime("%M", now) + " ")
+        segs[2] = 0x40                  # dash (segment G) between hours and minutes
         if dot:
-            segs[2] |= 0x80             # DP after the hours, blinking (1 Hz)
+            segs[4] |= 0x80             # dot on the last minute digit, blinking (1 Hz)
     tm.write(swap(segs))
 
 

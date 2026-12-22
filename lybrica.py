@@ -250,7 +250,7 @@ REMOTE_NAME = "HID Remote01 Keyboard"
 # is ignored on that platform.
 #REMOTE_NAME_PCP = "pCP BLE HID Keyboard"
 #if os.path.isdir(PCP_DIR):
- #   REMOTE_NAME = REMOTE_NAME_PCP
+#    REMOTE_NAME = REMOTE_NAME_PCP
 
 KEY_BINDINGS = {
     'VOLUMEDOWN':    'KEY_VOLUMEDOWN',
@@ -347,7 +347,7 @@ LMS_SYNC_DEBUG = False      # Log volume/mute changes and raw LMS notifications
 PROBE_DEBUG = False         # Log input probe measurements, to calibrate SIGNAL_ON_DB
 
 # Ambient light sensor (ADC) -> display brightness
-ADC_LEVELS = [100, 1000, 2500, 3500]
+ADC_LEVELS = [150, 1000, 2500, 3500]
 BRIGHTNESS_LEVELS = [0, 1, 2, 3, 7]
 
 VOLUME_KEYS = (KEY_BINDINGS['VOLUMEDOWN'], KEY_BINDINGS['VOLUMEUP'])
@@ -1946,11 +1946,10 @@ def _bits_segment(v):
 
 def draw_clock():
     """Clock, two modes (settings["clock_mode"]):
-      "digits" : _HH.MM_  (centered, dot after the hours, blinking at 1 Hz)
-      "binary" : HH MM SS in binary, each pair of positions is one number (0-63):
-                 left position = bits 5-4-3 (32 / 16 / 8), right position = bits
-                 2-1-0 (4 / 2 / 1), top to bottom. Fixed dots after the hours and
-                 the minutes.
+      "digits" : _HH. MM  (dot after the hours, blinking at 1 Hz)
+      "binary" : HH SS MM : hours and minutes in normal digits, seconds in binary
+                 on the two middle positions (3 stacked bars each: top / middle /
+                 bottom; left = 32 / 16 / 8, right = 4 / 2 / 1).
     Writes only when the displayed time (or the mode) changes."""
     global _last_clock_str
     mode = settings.get("clock_mode", "digits")
@@ -1962,14 +1961,11 @@ def draw_clock():
         return
     _last_clock_str = key
     if mode == "binary":
-        segs = bytearray(6)
-        for i, value in enumerate((now.tm_hour, now.tm_min, now.tm_sec)):
-            segs[2 * i] = _bits_segment(value >> 3)
-            segs[2 * i + 1] = _bits_segment(value & 7)
-        segs[1] |= 0x80                 # DP after the hours
-        segs[3] |= 0x80                 # DP after the minutes
+        segs = tm.encode_string(time.strftime("%H", now) + "  " + time.strftime("%M", now))
+        segs[2] = _bits_segment(now.tm_sec >> 3)    # seconds, left position (32/16/8)
+        segs[3] = _bits_segment(now.tm_sec & 7)     # seconds, right position (4/2/1)
     else:
-        segs = tm.encode_string(" " + time.strftime("%H%M", now) + " ")   # centered
+        segs = tm.encode_string(" " + time.strftime("%H", now) + " " + time.strftime("%M", now))   # _HH. MM
         if dot:
             segs[2] |= 0x80             # DP after the hours, blinking (1 Hz)
     tm.write(swap(segs))

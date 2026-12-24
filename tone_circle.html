@@ -116,7 +116,7 @@
     </div>
     <div id="ref" aria-label="Loudness reference level">
       <span class="comp-label">Reference level</span>
-      <input id="loud-slider" type="range" min="-50" max="-10" step="2.5" value="-25" aria-label="Loudness reference level">
+      <input id="loud-slider" type="range" min="-50" max="-10" step="5" value="-25" aria-label="Loudness reference level">
       <span id="loud-val">−25 dB</span>
     </div>
     <div id="comp" aria-label="Loudness compensation">
@@ -301,7 +301,7 @@ const loudBoxEl     = document.getElementById("loudness");
 const loudEnabledEl = document.getElementById("loud-enabled");
 const loudSliderEl  = document.getElementById("loud-slider");
 const loudValEl     = document.getElementById("loud-val");
-let loudMin = -50, loudMax = -10, loudStep = 2.5;
+let loudMin = -50, loudMax = -10, loudStep = 5;
 let loudReady = true, loudEnabled = false, loudLevel = -25;
 let loudLastSent = 0, loudTimer = null;
 const refBoxEl     = document.getElementById("ref");

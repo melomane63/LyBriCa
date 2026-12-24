@@ -1,4 +1,4 @@
-# Lybrica V2.7
+# Lybrica V2.8
 # Copyright (c) 2026 Domenico GUERRA
 #
 # Portions of this file (circular Tone control logic) are adapted from Beocreate 2:
@@ -74,7 +74,7 @@ ENABLE_DISPLAY        = True   # TM1637 display + ambient light sensor
                                # (the tone / loudness keys need it).
                                # When the display would normally go blank (silence,
                                # relay off, no key press), it shows the time instead
-                               # (HH.MM, or binary HH MM SS: OK on the clock switches).
+                               # (HH-MM, or binary HH SS MM: OK on the clock switches).
                                # Any other key press returns to the volume screen.
                                # The system time zone must be set (on piCorePlayer:
                                # pCP web interface).
@@ -355,7 +355,7 @@ ARROW_KEYS = (KEY_BINDINGS['UP'], KEY_BINDINGS['DOWN'],
               KEY_BINDINGS['RIGHT'], KEY_BINDINGS['LEFT'])
 
 LOUDNESS_MIN, LOUDNESS_MAX = -50, -10   # dB
-LOUDNESS_STEP = 2.5                     # dB per key press
+LOUDNESS_STEP = 5                       # dB per key press
 
 # Loudness compensation: scales high_boost and low_boost of BOTH loudness filters
 LOUDNESS_COMP_MIN, LOUDNESS_COMP_MAX = 0, 100   # %
@@ -442,6 +442,7 @@ class VolumeState:
         self.config_data_max_polls = None  # None = never expires
         self.config_active = None
         self.stamp = 0.0
+        self.released = False              # True: final reading after a volume key release
         self._events = []
 
     def subscribe(self):
@@ -463,7 +464,9 @@ class VolumeState:
         return None if expired else data
 
     def publish(self, db, muted, config_path=None, config_data=None,
-                config_active=None, stamp=None, config_data_max_polls=None):
+                config_active=None, stamp=None, config_data_max_polls=None,
+                released=False):
+        self.released = released
         self.db = db
         self.muted = bool(muted)
         if config_path:                # empty path (during a reload) is ignored
@@ -819,7 +822,8 @@ def _patch_config(patch):
     cdsp.config.patch(patch)
     vol_state.publish(vol_state.db, vol_state.muted,
                       config_data=config_active,
-                      config_data_max_polls=4)
+                      config_data_max_polls=4,
+                      stamp=vol_state.stamp)
 
 
 def _push_filters(filter_names):
@@ -1068,7 +1072,7 @@ async def supervised(name, factory):
 
 def poll_delay():
     """Fast polling while the user interacts, slow otherwise."""
-    if is_volume_key_held or idle_age() < 10:
+    if idle_age() < 10:
         return 0.25
     return 1.0
 
@@ -1320,6 +1324,7 @@ async def change_config(config_pattern, cycle=True):
         vol_state.db, vol_state.muted,
         config_path=new_config_path,
         config_data=new_config_data,
+        stamp=vol_state.stamp,
     )
 
     # Let CamillaDSP finish loading before the display redraws.
@@ -1406,7 +1411,8 @@ async def volume_watcher_loop():
                     try:
                         cdsp.config.set_file_path(new_path)
                         vol_state.publish(vol_state.db, vol_state.muted,
-                                          config_path=new_path)
+                                          config_path=new_path,
+                                          stamp=vol_state.stamp)
                     except Exception as e:
                         log.warning("Volume watcher: could not update file_path (%s)", e)
 
@@ -1545,6 +1551,7 @@ def bt_pause():
 class LmsBridge:
     RESTORE_WINDOW_S = 0.5      # after an unmute: LMS volumes are corrected for this long
     CONNECT_TIMEOUT_S = 5
+    ECHO_WINDOW_S = 3.0         # an echo of our own push is ignored for this long
     RETRY_S = 5                 # delay before reconnecting to LMS
 
     def __init__(self, player):
@@ -1564,6 +1571,7 @@ class LmsBridge:
         self.restore_until = 0.0   # post-unmute window deadline
         self.prev = None           # previous CamillaDSP reading (change seen twice)
         self._written_at = 0.0     # time of our last write to CamillaDSP
+        self._pushed = []          # (volume, time) sent to LMS, echo not yet received
 
     def _say(self, message):
         log.info("[LMS sync] %s", message)
@@ -1607,6 +1615,12 @@ class LmsBridge:
             else:
                 self.restore_until = 0.0
             return
+        now = time.monotonic()
+        self._pushed = [(v, t) for v, t in self._pushed if now - t < self.ECHO_WINDOW_S]
+        for i, (v, _) in enumerate(self._pushed):
+            if v == p:                      # echo of our own push, even a late one
+                del self._pushed[:i + 1]
+                return
         if p != self.pct:   # echo of our own push has p == pct
             self.pct = p
             if LMS_SYNC_DEBUG:
@@ -1627,18 +1641,21 @@ class LmsBridge:
         if m and not self.muted:
             self._on_lms_volume(round(abs(float(m[1]))))
 
-    def _on_camilla_reading(self, db, cam_muted):
+    def _on_camilla_reading(self, db, cam_muted, released=False):
         if cam_muted != self.muted:
             self._set_mute(cam_muted, "Camilla -> LMS",
                            lambda m: self._send(f"{self.pq} mixer muting {int(m)}"))
-        if self.muted or time.monotonic() < self.restore_until:
+        # no push while muted, just after an unmute, or while a volume key is held
+        if self.muted or is_volume_key_held or time.monotonic() < self.restore_until:
             self.prev = None
             return
         p = db_to_pct(db)
-        if p != self.pct and p == self.prev:   # seen on two consecutive readings
+        # seen on two consecutive readings, or final value of the remote
+        if p != self.pct and (released or p == self.prev):
             self.pct, self.prev = p, None
             if LMS_SYNC_DEBUG:
                 self._say(f"Camilla {p}% -> LMS")
+            self._pushed.append((p, time.monotonic()))
             self._send(f"{self.pq} mixer volume {p}")
         else:
             self.prev = p
@@ -1655,9 +1672,9 @@ class LmsBridge:
             await ev.wait()
             ev.clear()
             st = vol_state
-            if st.db is None or st.stamp <= self._written_at:
+            if st.stamp <= self._written_at:
                 continue   # reading started before our last write: stale
-            self._on_camilla_reading(st.db, bool(st.muted))
+            self._on_camilla_reading(st.db, bool(st.muted), st.released)
 
     async def run_session(self):
         """One bridge session. Ends only by raising an exception or being cancelled."""
@@ -1718,8 +1735,8 @@ class LmsBridge:
 
 async def lms_bridge_task():
     """Only the player detection is retried here (no network interface yet at
-    boot). The bridge restarts itself after any error, and `supervised`
-    restarts this task if it ever crashes."""
+    boot). The bridge restarts itself after any error (run_forever): no need for
+    `supervised`."""
     player = None
     warned = False
     while player is None:
@@ -1946,17 +1963,19 @@ def _bits_segment(v):
 
 def draw_clock():
     """Clock, two modes (settings["clock_mode"]):
-      "digits" : HH-MM.  (dash between hours and minutes, dot on the last minute digit blinking at 1 Hz, last position empty)
+      "digits" : HH-MM  (dash between hours and minutes blinking at 1 Hz, no dot,
+                 last position empty)
       "binary" : HH SS MM : hours and minutes in normal digits, seconds in binary
                  on the two middle positions (3 stacked bars each: top / middle /
                  bottom; left = 32 / 16 / 8, right = 4 / 2 / 1).
     Writes only when the displayed time (or the mode) changes."""
     global _last_clock_str
     mode = settings.get("clock_mode", "digits")
-    now = time.localtime()
-    dot = blink_on()                    # 1 Hz blink, not tied to the real seconds ("digits" dot)
+    t = time.time()
+    now = time.localtime(t)
+    dash = t % 1.0 < 0.5                # 1 Hz: on 0.5 s, off 0.5 s ("digits" dash)
     key = (mode, now.tm_hour, now.tm_min,
-           now.tm_sec if mode == "binary" else dot)
+           now.tm_sec if mode == "binary" else dash)
     if key == _last_clock_str:
         return
     _last_clock_str = key
@@ -1966,9 +1985,8 @@ def draw_clock():
         segs[3] = _bits_segment(now.tm_sec & 7)     # seconds, right position (4/2/1)
     else:
         segs = tm.encode_string(time.strftime("%H", now) + " " + time.strftime("%M", now) + " ")
-        segs[2] = 0x40                  # dash (segment G) between hours and minutes
-        if dot:
-            segs[4] |= 0x80             # dot on the last minute digit, blinking (1 Hz)
+        if dash:
+            segs[2] = 0x40              # dash (segment G) between hours and minutes, blinking
     tm.write(swap(segs))
 
 
@@ -1983,7 +2001,7 @@ def toggle_clock_mode():
 
 def sleep_display():
     """Called when the display should sleep (silence + no key press): shows the
-    clock (HH.MM or binary) and keeps display_is_off True, so any key press still wakes
+    clock (HH-MM or binary) and keeps display_is_off True, so any key press still wakes
     the volume screen.
     Does nothing once the shutdown has started: the HALT message must stay."""
     global display_is_off, last_displayed, _last_clock_str
@@ -2414,13 +2432,13 @@ async def blink_loop():
 async def clock_loop():
     """Refresh the clock while the display is in clock mode.
 
-    1 s tick, aligned on the monotonic clock like blink_loop(), for the blinking
-    dash. A new minute therefore shows within one second.
+    0.5 s tick, aligned on the wall clock, for the 1 Hz blinking dash.
+    draw_clock() only writes when something changes.
 
     The `not shutting_down` guard prevents the clock from overwriting the
     HALT message that shutdown_system() has just displayed."""
     while True:
-        await asyncio.sleep(1.0 - time.monotonic() % 1.0)
+        await asyncio.sleep(0.5 - time.time() % 0.5)
         if (display_is_off and last_displayed == "clock"
                 and not scroll_active() and not shutting_down):
             draw_clock()
@@ -2726,6 +2744,7 @@ def change_volume_from_key(key, current_volume):
     if new_pct != pct:
         new_volume = pct_to_db(new_pct)
         cdsp.volume.set_main_volume(new_volume)
+        vol_state.db = new_volume       # no redraw with the old value
         display_volume_info(new_volume)
         return new_volume
 
@@ -2748,6 +2767,11 @@ async def _volume_release_coro():
     global is_volume_key_held
     await asyncio.sleep(0.5)
     is_volume_key_held = False
+    try:    # final value: the LMS bridge sends it at once
+        vol_state.publish(cdsp.volume.main_volume(), cdsp.volume.main_mute(),
+                          released=True)
+    except Exception as e:
+        log.warning("Volume release: cannot read the volume (%s)", e)
     if last_displayed == "volume" and not display_is_off and not scroll_active():
         display_volume_info()
 
@@ -2908,7 +2932,6 @@ async def remote_events(device):
     last_seek_time = 0
     home_press_time = 0.0
     home_toggled = False
-    volume_repeat_count = 0
     current_volume = None
     swallowed_key = None            # key that only woke the display: ignored until released
     while True:
@@ -2953,10 +2976,10 @@ async def remote_events(device):
 
                     if key in VOLUME_KEYS:
                         cancel_volume_release()
-                        is_volume_key_held = True
-                        volume_repeat_count = 0
+                        is_volume_key_held = False   # stays so if the read below fails
                         current_volume = cdsp.volume.main_volume()
                         is_muted = cdsp.volume.main_mute()
+                        is_volume_key_held = True
 
                         if ENABLE_DISPLAY and (last_displayed != "volume" or blank_volume_when_mute):
                             display_volume_info(current_volume, is_muted)
@@ -2969,6 +2992,7 @@ async def remote_events(device):
                         is_volume_key_held = False
                         is_muted = not cdsp.volume.main_mute()
                         cdsp.volume.set_main_mute(is_muted)
+                        vol_state.muted = is_muted
                         display_volume_info(vol_state.db, is_muted)
 
                     elif ENABLE_DISPLAY and key in ARROW_KEYS:
@@ -2994,12 +3018,7 @@ async def remote_events(device):
                 elif attrib.keystate == 2:  # Key held down
 
                     if key in VOLUME_KEYS and is_volume_key_held:
-                        volume_repeat_count += 1
-                        if volume_repeat_count >= 2:
-                            volume_repeat_count = 0
-                            if current_volume is None:
-                                current_volume = cdsp.volume.main_volume()
-                            current_volume = change_volume_from_key(key, current_volume)                                                                    
+                        current_volume = change_volume_from_key(key, current_volume)
 
                     elif key in (KEY_BINDINGS['PREVIOUSSONG'], KEY_BINDINGS['NEXTSONG']):
                         key_hold_counter += 1
@@ -3608,7 +3627,7 @@ async def main():
         # keeps the EXT relay in step with an external config change)
         spawn("volume-watcher", volume_watcher_loop)
     if ENABLE_LMS_SYNC:
-        spawn("lms-bridge", lms_bridge_task)
+        tasks.append(asyncio.create_task(lms_bridge_task()))
     if ENABLE_AUTO_SWITCH:
         spawn("auto-switch", monitor_auto_switch)
     if ENABLE_WEB:

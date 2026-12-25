@@ -1,4 +1,4 @@
-# Lybrica V2.8
+# Lybrica V2.9
 # Copyright (c) 2026 Domenico GUERRA
 #
 # Portions of this file (circular Tone control logic) are adapted from Beocreate 2:
@@ -49,11 +49,11 @@ if hasattr(_yaml, "CSafeLoader"):
 
 from camilladsp import CamillaClient
 
-# PERF: lower priority than CamillaDSP
-try:
-    os.nice(10)
-except Exception:
-    pass
+# PERF: lower priority than CamillaDSP (disabled: volume key test)
+# try:
+#     os.nice(10)
+# except Exception:
+#     pass
 
 
 # =====================================================================
@@ -2736,6 +2736,21 @@ async def monitor_auto_switch():
 is_volume_key_held = False      # True from a volume key press until 0.5 s after release
 
 
+def get_repeat_speed(volume, exponent=1.0, pivot=-25):
+    """Minimum delay between two volume steps while VOL+ is held (volume in dB)."""
+    min_delay = 0.01
+    max_delay = 0.5
+
+    volume = clamp(volume, -99, 0)
+    t = (volume - pivot) / (0 - pivot) if volume >= pivot else 0
+    delay = min_delay + (t ** exponent) * (max_delay - min_delay)
+
+    # Delay is given per dB: scale it by the real size of the next step
+    pct = db_to_pct(volume)
+    step_db = pct_to_db(min(pct + 1, 100)) - pct_to_db(pct)
+    return max(min_delay, delay * step_db)
+
+
 def change_volume_from_key(key, current_volume):
     pct = db_to_pct(current_volume)
     delta = -1 if key == KEY_BINDINGS['VOLUMEDOWN'] else 1
@@ -2930,6 +2945,7 @@ async def remote_events(device):
     key_hold_counter = 0            # Key-repeat events of the key being held
     enter_display_at_press = None   # Screen shown when ENTER was pressed (to tell short/long apart)
     last_seek_time = 0
+    last_step_time = 0              # last volume step while VOL+ is held
     home_press_time = 0.0
     home_toggled = False
     current_volume = None
@@ -3018,7 +3034,12 @@ async def remote_events(device):
                 elif attrib.keystate == 2:  # Key held down
 
                     if key in VOLUME_KEYS and is_volume_key_held:
-                        current_volume = change_volume_from_key(key, current_volume)
+                        now = time.monotonic()
+                        # Braking on the way up only
+                        if (key == KEY_BINDINGS['VOLUMEDOWN']
+                                or now - last_step_time >= get_repeat_speed(current_volume)):
+                            current_volume = change_volume_from_key(key, current_volume)
+                            last_step_time = now
 
                     elif key in (KEY_BINDINGS['PREVIOUSSONG'], KEY_BINDINGS['NEXTSONG']):
                         key_hold_counter += 1
@@ -3091,6 +3112,7 @@ async def remote_events(device):
 
                     key_hold_counter = 0
                     last_seek_time = 0
+                    last_step_time = 0
 
         except OSError as e:
             log.warning("Remote disconnected: %s", e)
